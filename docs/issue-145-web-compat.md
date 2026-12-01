@@ -38,11 +38,12 @@ alpha.1 的独立阻碍：`dsh-app-boot@0.2.3-alpha.1` 从
 
 ## 可重复的真实浏览器检查
 
-先准备 Node 24.22.3、目标 DSH 安装及 Playwright/Chromium。以下工具目录仅供测试，
+先准备 Node 24.22.3、pnpm（在 PATH 中）、目标 DSH 安装及 Playwright/Chromium。以下工具目录仅供测试，
 不要指向真实 DSH profile；脚本自身无论调用环境如何都新建隔离 HOME / DSH_HOME。
 
 ```sh
 # 安装到独立工具目录；替换宿主版本即可对照 rc.5 / alpha.2 / alpha.3。
+npm install -g pnpm@11.24.0
 npm install --prefix /tmp/dsh-backup-web-tools --no-package-lock \
   @deepseek-ai/dsh@0.2.3-alpha.3 playwright
 /tmp/dsh-backup-web-tools/node_modules/.bin/playwright install chromium
@@ -78,6 +79,7 @@ review regressions **27/27**、Doctor/backup regressions **29/29**、tar tests *
 Doctor 隔离与修复、超限会话、升级快照、加密、Rewind、外部会话导入及宿主严格解码。
 复查注册生命周期、降级组件、包名关联、打包同步及旧入口，未发现新增阻塞问题。
 
-本轮未验证 macOS、Safari、Windows、桌面版客户端或真实报告者的数据与 profile。
+上述本地阶段未验证 macOS、Windows；发布 PR 的 macOS 浏览器和 Windows 回归覆盖以对应 CI 结果为准。
+本轮未验证 Safari、桌面版客户端或真实报告者的数据与 profile。
 报告者没有提供完整 alpha 后缀/插件版本；Linux 的匹配症状和根因已复现，不能据此保证覆盖其机器上的所有问题。
 浏览器验证覆盖安装、启用、面板和实际备份，不涵盖每一个 UI 按钮。

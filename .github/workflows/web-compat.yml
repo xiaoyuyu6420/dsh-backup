@@ -25,6 +25,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24.22.3
+      - name: Install the host plugin manager dependency
+        run: npm i -g pnpm@11.24.0
       - name: Install pinned host and browser tools
         shell: bash
         run: |
