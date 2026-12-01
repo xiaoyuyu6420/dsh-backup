@@ -1,6 +1,6 @@
 /**
- * `dsh-backup` 浏览器半边：挂载 `backupPanel` Remote 贡献，并在 Settings
- * 的 Plugins 区注册「备份」标签页（`settings.plugins.tab`，id `backup`）。
+ * `dsh-backup` 浏览器半边：挂载 `backupPanel` Remote 贡献，在 Plugins 的
+ * 本插件详情页显示面板，同时保留旧 Settings → Plugins 的「备份」标签页。
  * 所有数据经 `remote.backupPanel` 命名空间往返——标签页不持有其它 RPC，
  * 也不自带除展开/预览以外的状态。
  *
@@ -510,6 +510,15 @@ export function apply(ctx) {
       id: 'backup',
       order: 35,
       label: () => t('tab'),
+      locale: NS,
+      inject: () => ({ panel }),
+    }, component));
+    // DSH 0.2.3-alpha.1 起移除了 settings.plugins.tab。使用插件管理器公开的
+    // bundle config 位置，按本包名关联详情页；slots.inject 等待各宿主实际
+    // 声明的位置，旧版的标签页及 mount 失败时的可见降级页仍共用同一实现。
+    scope.slots.inject('plugins.bundle.config', () => scope.slots.register({
+      name: 'plugins.bundle.config',
+      key: name,
       locale: NS,
       inject: () => ({ panel }),
     }, component));

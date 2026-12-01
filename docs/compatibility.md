@@ -9,7 +9,7 @@ dsh 宿主频繁发布 rc 列车（如 `0.1.0-rc.x` → `0.1.1-rc.x`），本插
 | 1 | peer ranges 匹配目标列车（npm semver prerelease 规则） | 人 + CI | 对照 `package.json` peerDependencies |
 | 2 | 零依赖桩 smoke 全绿（host 596 项 + settings 47 项 + client 62 项；Windows 下 smoke 574 项——36c/45b/47a 为 POSIX 专属，有平台守卫） | CI / 本地 | `node scripts/smoke.mjs && node scripts/smoke-settings.mjs && node scripts/smoke-client.mjs` |
 | 3 | 真实宿主 e2e 全绿（boot、HTML 预加载、settings seam、持久化） | compat 巡检 / 本地 | `node scripts/e2e-host.mjs` |
-| 4 | 浏览器面板渲染 + 核心动作可用（备份/保存/reset） | 发版前人工抽检一次 | 隔离环境 boot 后浏览器操作 |
+| 4 | 浏览器面板渲染 + 核心动作可用（备份/保存/reset） | 本地浏览器验收 + 人工抽检 | `node scripts/e2e-web.mjs` 自动验证入口和实际备份；保存/reset 的 UI 仍需人工抽检 |
 
 e2e 脚本的断言清单见 `scripts/e2e-host.mjs` 头注释；其中 **HTML 预加载官方 client 包**这条专门防"客户端列车陷阱"（见下）。
 
@@ -17,8 +17,11 @@ e2e 脚本的断言清单见 `scripts/e2e-host.mjs` 头注释；其中 **HTML �
 
 ## 版本矩阵
 
+#145 的发行版本核对、浏览器对照矩阵和一键验证方法见 [Web 兼容性调查](issue-145-web-compat.md)。
+
 | dsh-backup | 宿主列车 | 状态 | 备注 |
 |---|---|---|---|
+| 0.14.6（待发布） | **0.2.2-rc.5 / 0.2.3-alpha.2 / alpha.3** | Linux / Node 24.22.3 真实 Chromium 入口、备份及归档校验通过；rc.5 / alpha.3 宿主 e2e 各 75/75 | 新 Plugins 详情页面板 + 保留旧 Settings 标签；macOS 浏览器及 Windows 回归结果见本版 PR CI。alpha.1 官方安装在插件命令前因宿主缺少 `EntryValidationError` 导出失败，不声称兼容通过。 |
 | 0.14.5 | **0.2.2-rc.5**（Linux） | Linux 真宿主 e2e 75/75；Windows 覆盖见本版 PR 的 `Windows large backup` 检查 | #143：有界体检、未验证会话保留、真实损坏隔离、自动状态持久化。新增 Windows Doctor/归档/轮换回归；原报障文件未访问，浏览器交互未人工验证。 |
 | 0.14.4 | **0.2.2-rc.1**（Linux）；Windows subprocess **0.2.1-rc.3** | ✅ Linux 真机 e2e 71/71；Windows 大归档与恢复路径通过 | 发布 #141：Windows 访问冲突后通过宿主管理的 Node 启动器重试同一个 tar；修复字面量目录排除。Windows Server 2025 / Node 24.22.0 / GNU tar 1.35：3308 MiB、54000 个小文件，五种启动方式均通过；另验证 Unicode、排除规则、恢复校验及取消孙进程。原报告的 Windows 11 崩溃未复现，不能据此认定现场问题已彻底解决；完整 Windows TUI、macOS 和人工面板抽检不在本轮覆盖内。 |
 | 0.14.3 | **0.2.2-rc.1**（2026-11-09 npm latest） | ✅ 真机 e2e 71/71（Linux） | 发布 #139 的安全与恢复修复；内部备份目录排除、同一安装解析宿主与解码器。smoke 596 / settings 47 / client 62 / review regressions 26。0.2.1-rc.5 在同一运行时代码的 #139 中已验证 71/71；本轮未复测 Windows/macOS，人工面板抽检仍待执行。 |

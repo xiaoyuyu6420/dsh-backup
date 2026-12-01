@@ -1,0 +1,51 @@
+name: Web panel compat
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        dsh: [0.2.2-rc.5, 0.2.3-alpha.3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - name: Install the host plugin manager dependency
+        run: npm i -g pnpm@11.24.0
+      - name: Install pinned host and browser tools
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/dsh-web-tools" --no-package-lock --no-audit --no-fund \
+            @deepseek-ai/dsh@${{ matrix.dsh }} playwright@1.65.1
+          node "$RUNNER_TEMP/dsh-web-tools/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Open the real plugin page and back up synthetic data
+        env:
+          DSH_E2E_HOST_ROOT: ${{ runner.temp }}/dsh-web-tools/node_modules/@deepseek-ai/dsh
+          DSH_E2E_PLAYWRIGHT: ${{ runner.temp }}/dsh-web-tools/node_modules/playwright/index.mjs
+          E2E_WEB_KEEP: '1'
+          TMPDIR: ${{ runner.temp }}
+        run: node scripts/e2e-web.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-${{ matrix.os }}-${{ matrix.dsh }}
+          path: |
+            ${{ runner.temp }}/dsh-backup-web-*/result.json
+            ${{ runner.temp }}/dsh-backup-web-*/*.png
+            ${{ runner.temp }}/dsh-backup-web-*/failure.txt
+          if-no-files-found: warn
