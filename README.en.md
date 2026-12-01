@@ -152,6 +152,8 @@ Tried it? Tell us what broke, what's missing, what you liked — it directly sha
 <details>
 <summary>Recent releases</summary>
 
+- **0.14.6** — Restore the Backup panel on the DSH 0.2.3 alpha plugin details page (#145), retaining the older Settings entry. Also includes the bounded session validation and backup status fixes from 0.14.5, whose npm publication failed. [Release notes](docs/promo/release-0.14.6.md).
+
 - **0.14.5** — fixes #143: sessions beyond validation budgets are unverified, preserved in backups, and do not become repair candidates or independently pause rotation. Proven corruption still triggers quarantine and retention protection. Automatic backup warnings persist across restarts; standalone rescue and post-repair reporting use the same distinction. [Release notes](docs/promo/release-0.14.5.md).
 
 - **0.14.3** — ships the security and reliability fixes from #139: validates archive/plugin paths, repairs rollback and operation locking, keeps retained credentials private, and preserves healthy backups when corrupt sessions are detected. Also fixes local-plugin migration, preview validation and large-archive rescue verification. tar/ZIP exports exclude a backup directory inside `DSH_HOME`, including its vault; move that entire directory outside `DSH_HOME` before a full restore. Includes 26 regression scenarios and 71/71 real-host checks on DSH `0.2.2-rc.1`. [Release notes](docs/promo/release-0.14.3.md).

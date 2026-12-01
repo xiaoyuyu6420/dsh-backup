@@ -38,7 +38,12 @@ jobs:
         run: node scripts/smoke-client.mjs
 
       - name: Rebuild client bundle
-        run: node scripts/build-client.mjs
+        run: |
+          node scripts/build-client.mjs
+          git diff --exit-code -- lib/client.js
+
+      - name: Legacy and current browser slot regressions
+        run: node --test scripts/client-slots.test.mjs
 
       - name: Security and recovery regression suite
         run: node scripts/regression-review.mjs

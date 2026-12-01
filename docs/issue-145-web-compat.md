@@ -1,6 +1,6 @@
 # #145：0.2.3 alpha 的 Web 备份入口
 
-本轮为本地修复，未推送或发布。调查日期：2026-12-01；基线 main：
+修复提交 `3eb089b` 已推送，准备随 0.14.6 发布。调查日期：2026-12-01；基线 main：
 `88975d10dd7421d782239699bd80539013f5c8e6`（package 0.14.5）。
 使用 Linux、Node **24.22.3**、Chromium **151.0.7922.173**；只用全新临时 profile 和合成文件。
 
@@ -69,7 +69,8 @@ node scripts/e2e-web.mjs
 
 `client-slots.test.mjs` 覆盖旧位置、新位置、两者共存，以及每种情况下的 Remote 挂载失败降级。
 修复前 2/6 通过，修复后 6/6 通过，已加入普通 CI。
-真实浏览器脚本是本地验收工具，需要独立安装浏览器；未声称它已在远端 CI 运行。
+真实浏览器脚本需要独立安装浏览器。0.14.6 发布 PR 新增 `Web panel compat`，
+在 Linux/macOS、Node 24.22.3 下运行 rc.5 / alpha.3 的真实页面验收；结果以该提交的 CI 为准。
 
 其余本地结果：smoke **596/596**、settings **47/47**、client **63/63**、
 review regressions **27/27**、Doctor/backup regressions **29/29**、tar tests **18/18**。
