@@ -26,7 +26,7 @@ sha256: 8f9ae6322ef782d21554981cf4547220d5bb3e64d7964a883317415ad54e3cbb
 轮换删除 0 份（保留 7 份）
 ```
 
-Prefer clicking? There's a visual panel in `dsh web` → Settings → Plugins → Backup: list, verify, restore, delete, edit settings — no restart.
+Prefer clicking? There's a visual panel in `dsh web` → Plugins → `@xiaoyuyu6420/dsh-backup`: list, verify, restore, delete, edit settings — no restart. The Settings → Plugins → Backup entry remains available on older DSH versions.
 
 ![Backup panel](docs/assets/panel-backups.png)
 
@@ -135,7 +135,7 @@ Don't keep clicking them. Run `/backup migrate-check`: it statically scans all s
 Yes — Windows 10+ with the bundled `tar`. The rescue launcher becomes a `.bat` file.
 
 **Where do backups go by default?**
-`~/Desktop/DSH Backups/` — change it any time in the panel (Settings → Plugins → Backup) or via settings; takes effect immediately, no restart. Since 0.14.0 the default directory was renamed from the old `~/Desktop/dsh-backups`: users who never configured a destination get the old folder renamed in place on first start (same volume, atomic, no backups lost), while explicitly configured destinations are left untouched.
+`~/Desktop/DSH Backups/` — change it any time in the panel (Plugins → `@xiaoyuyu6420/dsh-backup`) or via settings; takes effect immediately, no restart. Since 0.14.0 the default directory was renamed from the old `~/Desktop/dsh-backups`: users who never configured a destination get the old folder renamed in place on first start (same volume, atomic, no backups lost), while explicitly configured destinations are left untouched.
 
 **What are all those files in the backup folder?**
 Every backup writes a plain-language guide to the folder root (`使用说明.txt`, Chinese with a short English section) explaining the archives, `.sha256` sidecars, rescue kit, `vault/` credentials and `auto.json` — plus the three ways to restore. You'll know what can be deleted and where to start.

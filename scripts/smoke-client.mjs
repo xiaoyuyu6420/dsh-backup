@@ -111,7 +111,7 @@ async function main() {
           cb({
             locale: { bind: () => (k) => k },
             slots: {
-              inject: (seat, fn) => { degradedTabs.push(fn()); },
+              inject: (seat, fn) => { if (seat === 'settings.plugins.tab') degradedTabs.push(fn()); },
               register: (reg, component) => ({ ...reg, component }),
             },
           });
