@@ -163,3 +163,81 @@ test('the real Node runner reports launch failure without claiming success', () 
   assert.equal(result.status, 1);
   assert.match(result.stderr, /tar 启动失败/);
 });
+
+const BSD = 'C:\\Windows\\System32\\tar.EXE';
+const heldLog = 'profiles/web/open-boot.log';
+const bsdDenied = (rel) => `tar.EXE: Couldn't open .dsh/${rel}: Permission denied`;
+const bsdTail = 'tar.EXE: Error exit delayed from previous errors';
+async function logFixture(t, outcomes, overrides, rels = [heldLog]) {
+  const f = await fixture(t, outcomes, overrides);
+  f.options.argv[0] = BSD;
+  f.options.sourceRoot = path.join(f.options.cwd, '.dsh');
+  f.options.archiveBase = '.dsh';
+  for (const rel of rels) {
+    const file = path.join(f.options.sourceRoot, rel);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, 'synthetic log');
+  }
+  return f;
+}
+
+test('known Windows runtime logs are excluded only after an explicit failure, with anchored literal paths', async t => {
+  const second = 'profiles/测试[web]/open-boot-window.stderr.log';
+  const f = await logFixture(t, [{ exitCode: 1, stderr: [bsdDenied(heldLog), bsdDenied(second), bsdTail].join('\r\n') }, { exitCode: 0 }], {}, [heldLog, second]);
+  f.options.argv[0] = 'tar';
+  assert.deepEqual(await createBackupArchive(f.options), { executable: 'tar', retried: true, omittedRuntimeLogs: [heldLog, second] });
+  assert.deepEqual(f.calls[1].spec.argv, ['tar', '--exclude=^.dsh/profiles/web/open-boot.log', '--exclude=^.dsh/profiles/测试[[]web[]]/open-boot-window.stderr.log', ...f.options.argv.slice(1)]);
+  assert.equal(await fs.readFile(f.archive, 'utf8'), 'complete');
+});
+
+test('a readable runtime log is not excluded on the first attempt', async t => {
+  const f = await logFixture(t, [{ exitCode: 0 }]);
+  assert.deepEqual(await createBackupArchive(f.options), { executable: BSD, retried: false });
+  assert.deepEqual(f.calls[0].spec.argv, f.options.argv);
+});
+
+for (const [name, stderr] of Object.entries({
+  session: bsdDenied('sessions/session.v4.jsonl'),
+  'arbitrary log': bsdDenied('profiles/web/debug.log'),
+  'log outside root profile': bsdDenied('workspaces/profiles/web/open-boot.log'),
+  traversal: bsdDenied('profiles/../open-boot.log'),
+  'mixed log and session errors': [bsdDenied(heldLog), bsdDenied('sessions/session.v4.jsonl'), bsdTail].join('\n'),
+  'mixed log and disk errors': [bsdDenied(heldLog), 'tar.EXE: Write error', bsdTail].join('\n'),
+  'unrecognized tar text': 'tar: .dsh/profiles/web/open-boot.log: Cannot open: Permission denied',
+})) {
+  test(`Windows fails closed for ${name}`, async t => {
+    const f = await logFixture(t, [{ exitCode: 1, stderr }]);
+    await assert.rejects(createBackupArchive(f.options), /tar 归档失败/);
+    assert.equal(f.calls.length, 1);
+  });
+}
+
+test('do not exclude an apparent log that is really a directory', async t => {
+  const f = await logFixture(t, [{ exitCode: 1, stderr: bsdDenied(heldLog) }], {}, []);
+  await fs.mkdir(path.join(f.options.sourceRoot, heldLog), { recursive: true });
+  await assert.rejects(createBackupArchive(f.options), /tar 归档失败/);
+  assert.equal(f.calls.length, 1);
+});
+
+test('log fallback refuses incomplete stderr evidence', async t => {
+  const f = await logFixture(t, [{ exitCode: 1 }]);
+  const spawn = f.subprocess.spawn;
+  f.subprocess.spawn = spec => ({
+    ...spawn(spec),
+    collected: { stderr: { readFrom: () => ({ text: bsdDenied(heldLog), lossy: true }) } },
+  });
+  await assert.rejects(createBackupArchive(f.options), /tar 归档失败/);
+  assert.equal(f.calls.length, 1);
+});
+
+test('required-file failure after log fallback remains fatal with both diagnostics', async t => {
+  const f = await logFixture(t, [{ exitCode: 1, stderr: bsdDenied(heldLog) }, { exitCode: 1, stderr: bsdDenied('sessions/session.v4.jsonl') }]);
+  await assert.rejects(createBackupArchive(f.options), /open-boot\.log[\s\S]+重试失败[\s\S]+session\.v4\.jsonl/);
+  assert.equal(f.calls.length, 2);
+});
+
+test('non-Windows tar does not use the Windows log fallback', async t => {
+  const f = await logFixture(t, [{ exitCode: 1, stderr: bsdDenied(heldLog) }], { platform: 'linux' });
+  await assert.rejects(createBackupArchive(f.options), /tar 归档失败/);
+  assert.equal(f.calls.length, 1);
+});

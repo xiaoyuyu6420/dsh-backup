@@ -33,6 +33,7 @@ const statusSchema = z.object({
   backups: z.array(z.object({
     name: z.string(),
     size: z.number().int().nullable(),
+    omittedRuntimeLogs: z.array(z.string()).optional(),
   })),
   typedBackups: z.array(z.object({
     name: z.string(),

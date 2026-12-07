@@ -673,6 +673,7 @@ export function BackupTab({ panel, t }) {
   const backupRow = (b) => (
     <li className="dsb-item" key={b.name}>
       <span className="dsb-item-name" title={b.name}>{stampOf(b.name) ?? b.name}</span>
+      {!!b.omittedRuntimeLogs?.length && <span className="dsb-badge" title={b.omittedRuntimeLogs.join("\n")}>{t('omittedRuntimeLogs')}</span>}
       <span className="dsb-item-meta">{mb(b.size, t)}</span>
       <span className="dsb-item-actions">
         <a href={downloadHref(b.name)} download={b.name}>{t('download')}</a>
