@@ -119,6 +119,8 @@ Prerequisite: GitHub sync was configured on the old one ([setup](docs/advanced.z
 
 ## FAQ
 
+**Can Windows backups continue while dsh-drydock is writing a startup log?** If Windows tar explicitly reports that it cannot read a profile's `open-boot.log` or `open-boot-window.stderr.log`, the plugin retries once, excluding only the reported logs. The receipt, list, and verification report the omissions and retention leaves previous backups untouched. Readable logs are unaffected. Read failures on other files, including sessions, still fail the backup. A matching SHA-256 attests to the archive bytes, not which files made it into the archive.
+
 **Are my API keys / credentials inside the archive?**
 No. Known credential files are redacted before archiving; the plaintext stays in a local vault that never leaves the machine. Restoring puts them back.
 
@@ -151,6 +153,8 @@ Tried it? Tell us what broke, what's missing, what you liked — it directly sha
 
 <details>
 <summary>Recent releases</summary>
+
+- **0.14.7** — Fix [#147](https://github.com/xiaoyuyu6420/dsh-backup/issues/147): retry Windows backups when native tar cannot read a dsh-drydock startup log, omit only the reported logs, and preserve older backups. Read failures on sessions still abort the backup. Includes the 0.14.5 and 0.14.6 fixes.
 
 - **0.14.6** — Restore the Backup panel on the DSH 0.2.3 alpha plugin details page (#145), retaining the older Settings entry. Also includes the bounded session validation and backup status fixes from 0.14.5, whose npm publication failed. [Release notes](docs/promo/release-0.14.6.md).
 

@@ -121,6 +121,8 @@ dsh plugin --profile web add github:xiaoyuyu6420/dsh-backup
 
 ## 常见问题
 
+**Windows 上 dsh-drydock 正在写启动日志，备份还能继续吗？** 如果 Windows 自带的 tar 明确报告某个 profile 的 `open-boot.log` 或 `open-boot-window.stderr.log` 无法读取，备份只排除报错的日志并重试一次。备份回执、列表和校验会标记漏掉的日志，本次不删除旧备份。能读取的日志不受影响。其他文件（包括会话）读不到时，备份仍会报错，不会把不完整的包当成成功。SHA-256 一致只说明已生成的归档没有变化。
+
 **API Key / 密码会进备份包吗？**
 不会。已知的凭据文件打包前会脱敏，明文留在本机 vault 里不离开这台机器；恢复时自动还原。
 
@@ -153,6 +155,8 @@ dsh plugin --profile web add github:xiaoyuyu6420/dsh-backup
 
 <details>
 <summary>最近的版本</summary>
+
+- **0.14.7** —— 修复 [#147](https://github.com/xiaoyuyu6420/dsh-backup/issues/147)：Windows 自带 tar 无法读取 dsh-drydock 启动日志时，仅在明确报错后排除对应日志并重试，记录遗漏并保留旧备份；会话读失败仍中止。同时包含 0.14.5 与 0.14.6 的修复。
 
 - **0.14.6** —— 修复 #145：DSH 0.2.3 alpha 改版后，备份面板重新出现在插件详情页；旧版入口继续保留。同时包含尚未成功发布到 npm 的 0.14.5 大会话体检与备份状态修复。[发布说明](docs/promo/release-0.14.6.md)。
 

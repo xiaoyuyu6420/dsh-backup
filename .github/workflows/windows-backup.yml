@@ -52,5 +52,7 @@ jobs:
         run: npm i -g pnpm@11.24.0
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: System32 bsdtar with a held runtime log and required session (#147)
+        run: node scripts/windows-held-log-probe.mjs
       - name: Bounded Doctor, archive, rotation and automatic status regressions
         run: node scripts/regression-doctor.mjs
