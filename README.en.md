@@ -154,6 +154,7 @@ Tried it? Tell us what broke, what's missing, what you liked — it directly sha
 <details>
 <summary>Recent releases</summary>
 
+- **0.14.8** — Fix [#149](https://github.com/xiaoyuyu6420/dsh-backup/issues/149): if Windows native tar explicitly cannot read Drydock’s `profiles/<profile>/rescue-daemon.log`, retry without the affected runtime log. Report the omission and pause rotation to preserve older backups. Session read failures still abort.
 - **0.14.7** — Fix [#147](https://github.com/xiaoyuyu6420/dsh-backup/issues/147): retry Windows backups when native tar cannot read a dsh-drydock startup log, omit only the reported logs, and preserve older backups. Read failures on sessions still abort the backup. Includes the 0.14.5 and 0.14.6 fixes.
 
 - **0.14.6** — Restore the Backup panel on the DSH 0.2.3 alpha plugin details page (#145), retaining the older Settings entry. Also includes the bounded session validation and backup status fixes from 0.14.5, whose npm publication failed. [Release notes](docs/promo/release-0.14.6.md).

@@ -1,4 +1,4 @@
-/** #147: real Windows System32 bsdtar and synthetic files, through the plugin entry points. */
+/** #147/#149: real Windows System32 bsdtar and synthetic files, through the plugin entry points. */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -15,7 +15,8 @@ console.log(version.stdout.trim());
 await installSmokeStubs();
 const { apply } = await import('../lib/index.js');
 const t = await mkTmpHome();
-const log = 'profiles/web/open-boot.log';
+const log = 'profiles/web/rescue-daemon.log';
+const startupLog = 'profiles/web/open-boot.log';
 const duplicate = 'workspaces/keep/.dsh/' + log;
 const session = 'sessions/synthetic-147/session.v4.jsonl';
 const header = JSON.stringify({ type: 'session', version: 4, id: 'synthetic-147', createdAt: 0, delegationDepth: 0 }) + '\n';
@@ -56,7 +57,7 @@ function listing(name) {
   return r.stdout.trim().split(/\r?\n/);
 }
 try {
-  for (const [rel, data] of [[log, 'optional'], [duplicate, 'must retain this separate file'], [session, header]]) {
+  for (const [rel, data] of [[log, 'optional'], [startupLog, 'optional startup'], [duplicate, 'must retain this separate file'], [session, header]]) {
     const file = path.join(t.dsh, rel);
     await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.writeFile(file, data);
@@ -69,12 +70,14 @@ try {
   const clean = await panel.backup(1);
   const first = path.basename(clean.path);
   assert.equal(clean.archiveStatus, 'complete');
-  assert.ok(listing(first).includes('.dsh/' + log));
+  const cleanEntries = listing(first);
+  assert.ok(cleanEntries.includes('.dsh/' + log));
+  assert.ok(cleanEntries.includes('.dsh/' + startupLog));
 
   // Some newer native tar builds might permit FileShare.ReadWrite. Report the
   // result, then force a held-open read denial with share=None if necessary.
   let writer = await startWriter(log, 'ReadWrite');
-  const rawArgs = ['-cf', 'raw-147.tar', '-C', t.home, '.dsh/' + log];
+  const rawArgs = ['-cf', 'raw-149.tar', '-C', t.home, '.dsh/' + log];
   const appendResult = runTar(rawArgs);
   console.log('Native tar with append writer sharing ReadWrite:', appendResult.status, appendResult.stderr.trim());
   if (appendResult.status === 0) {
@@ -83,8 +86,8 @@ try {
   }
   const raw = runTar(rawArgs);
   assert.equal(raw.status, 1, raw.stderr);
-  assert.match(raw.stderr, /Couldn't open .*open-boot\.log: Permission denied/);
-  await fs.rm(path.join(t.root, 'raw-147.tar'), { force: true });
+  assert.match(raw.stderr, /Couldn't open .*rescue-daemon\.log: Permission denied/);
+  await fs.rm(path.join(t.root, 'raw-149.tar'), { force: true });
 
   await new Promise(resolve => setTimeout(resolve, 1100));
   const repaired = await panel.backup(1);
@@ -114,17 +117,44 @@ try {
   assert.equal(preview.ok, true, preview.summary);
   assert.match(preview.preflight.join('\n'), /未包含运行日志/);
   console.log('PASS held runtime log: archive members, extracted session, SHA, preview and retained backup');
-  await stopWriter(writer);
+  const startupWriter = await startWriter(startupLog, 'None');
+  // Exercise the scheduled command's actual callback with both logs denied.
+  await mock.handler('auto 2');
+  await mock.timeouts.at(-1).fn();
+  const afterAuto = JSON.parse(await fs.readFile(path.join(t.root, 'auto.json'), 'utf8'));
+  assert.equal(afterAuto.lastAutoError, null);
+  assert.equal(afterAuto.lastAutoWarning.status, 'incomplete');
+  assert.match(afterAuto.lastAutoWarning.message, /rescue-daemon\.log/);
+  assert.match(afterAuto.lastAutoWarning.message, /open-boot\.log/);
+  const archives = () => fs.readdir(t.root).then(files => files.filter(n => n.startsWith('dsh-')).sort());
+  const autoArchive = (await archives()).filter(n => n.endsWith('.tar.gz')).at(-1);
+  const autoMetadata = JSON.parse(await fs.readFile(path.join(t.root, autoArchive + '.meta.json'), 'utf8'));
+  assert.deepEqual(autoMetadata.omittedRuntimeLogs.sort(), [log, startupLog].sort());
+  const autoEntries = listing(autoArchive);
+  for (const omitted of [log, startupLog]) assert.ok(!autoEntries.includes('.dsh/' + omitted));
+  assert.ok(autoEntries.includes('.dsh/' + duplicate));
+  assert.ok(autoEntries.includes('.dsh/' + session));
+  assert.equal((await panel.verify(first)).ok, true, 'Keep the earlier verified archive across degraded runs');
+  await stopWriter(startupWriter);
 
   const sessionWriter = await startWriter(session, 'None');
-  const before = (await fs.readdir(t.root)).filter(n => n.startsWith('dsh-')).sort();
+  const before = await Promise.all((await archives()).map(async n => [n, await fs.readFile(path.join(t.root, n))]));
   await new Promise(resolve => setTimeout(resolve, 1100));
   const rejected = await mock.handler('');
   assert.equal(rejected.kind, 'error', rejected.text);
   assert.match(rejected.text, /session\.v4\.jsonl/);
-  assert.deepEqual((await fs.readdir(t.root)).filter(n => n.startsWith('dsh-')).sort(), before);
+  assert.deepEqual(await archives(), before.map(([n]) => n));
+  for (const [n, data] of before) assert.deepEqual(await fs.readFile(path.join(t.root, n)), data, n);
   await stopWriter(sessionWriter);
-  console.log('PASS locked required session: aborted, no new archive, old backups preserved');
+  await stopWriter(writer);
+  console.log('PASS locked required session: aborted, no new archive, old backups and sidecars unchanged');
+
+  const recovered = await panel.backup(1);
+  assert.equal(recovered.archiveStatus, 'complete');
+  assert.equal(recovered.retentionPaused, false);
+  assert.ok(recovered.stale > 0, 'Rotation must resume once the locks are released');
+  assert.ok(listing(path.basename(recovered.path)).includes('.dsh/' + log));
+  console.log('PASS unlocked logs: clean backup resumes retention');
 } finally {
   for (const writer of held) {
     writer.child.kill();

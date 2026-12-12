@@ -166,6 +166,7 @@ test('the real Node runner reports launch failure without claiming success', () 
 
 const BSD = 'C:\\Windows\\System32\\tar.EXE';
 const heldLog = 'profiles/web/open-boot.log';
+const rescueLog = 'profiles/web/rescue-daemon.log';
 const bsdDenied = (rel) => `tar.EXE: Couldn't open .dsh/${rel}: Permission denied`;
 const bsdTail = 'tar.EXE: Error exit delayed from previous errors';
 async function logFixture(t, outcomes, overrides, rels = [heldLog]) {
@@ -190,14 +191,43 @@ test('known Windows runtime logs are excluded only after an explicit failure, wi
   assert.equal(await fs.readFile(f.archive, 'utf8'), 'complete');
 });
 
+test('#149 retries a locked rescue-daemon.log, alone or with the startup log', async t => {
+  for (const rels of [[rescueLog], [heldLog, rescueLog]]) {
+    const f = await logFixture(t, [
+      { exitCode: 1, stderr: [...rels.map(bsdDenied), bsdTail].join('\r\n') },
+      { exitCode: 0 },
+    ], {}, rels);
+    assert.deepEqual(await createBackupArchive(f.options), {
+      executable: BSD, retried: true, omittedRuntimeLogs: rels,
+    });
+    assert.deepEqual(f.calls[1].spec.argv, [
+      BSD, ...rels.map(rel => `--exclude=^.dsh/${rel}`), ...f.options.argv.slice(1),
+    ]);
+    assert.equal(await fs.readFile(f.archive, 'utf8'), 'complete');
+  }
+});
+
 test('a readable runtime log is not excluded on the first attempt', async t => {
-  const f = await logFixture(t, [{ exitCode: 0 }]);
+  const f = await logFixture(t, [{ exitCode: 0 }], {}, [heldLog, rescueLog]);
   assert.deepEqual(await createBackupArchive(f.options), { executable: BSD, retried: false });
   assert.deepEqual(f.calls[0].spec.argv, f.options.argv);
 });
 
+const unrelatedFiles = [
+  'sessions/session.v4.jsonl',
+  'rescue-daemon.log',
+  'profiles/web/rescue-daemon-extra.log',
+  'workspaces/profiles/web/rescue-daemon.log',
+  'profiles/web/debug.log',
+  'workspaces/profiles/web/open-boot.log',
+];
+
 for (const [name, stderr] of Object.entries({
   session: bsdDenied('sessions/session.v4.jsonl'),
+  'rescue log outside a profile': bsdDenied('rescue-daemon.log'),
+  'lookalike rescue log': bsdDenied('profiles/web/rescue-daemon-extra.log'),
+  'rescue log in a nested workspace': bsdDenied('workspaces/profiles/web/rescue-daemon.log'),
+  'mixed rescue log and session errors': [bsdDenied(rescueLog), bsdDenied('sessions/session.v4.jsonl'), bsdTail].join('\n'),
   'arbitrary log': bsdDenied('profiles/web/debug.log'),
   'log outside root profile': bsdDenied('workspaces/profiles/web/open-boot.log'),
   traversal: bsdDenied('profiles/../open-boot.log'),
@@ -206,15 +236,15 @@ for (const [name, stderr] of Object.entries({
   'unrecognized tar text': 'tar: .dsh/profiles/web/open-boot.log: Cannot open: Permission denied',
 })) {
   test(`Windows fails closed for ${name}`, async t => {
-    const f = await logFixture(t, [{ exitCode: 1, stderr }]);
+    const f = await logFixture(t, [{ exitCode: 1, stderr }], {}, [heldLog, rescueLog, ...unrelatedFiles]);
     await assert.rejects(createBackupArchive(f.options), /tar 归档失败/);
     assert.equal(f.calls.length, 1);
   });
 }
 
 test('do not exclude an apparent log that is really a directory', async t => {
-  const f = await logFixture(t, [{ exitCode: 1, stderr: bsdDenied(heldLog) }], {}, []);
-  await fs.mkdir(path.join(f.options.sourceRoot, heldLog), { recursive: true });
+  const f = await logFixture(t, [{ exitCode: 1, stderr: bsdDenied(rescueLog) }], {}, []);
+  await fs.mkdir(path.join(f.options.sourceRoot, rescueLog), { recursive: true });
   await assert.rejects(createBackupArchive(f.options), /tar 归档失败/);
   assert.equal(f.calls.length, 1);
 });
@@ -231,8 +261,8 @@ test('log fallback refuses incomplete stderr evidence', async t => {
 });
 
 test('required-file failure after log fallback remains fatal with both diagnostics', async t => {
-  const f = await logFixture(t, [{ exitCode: 1, stderr: bsdDenied(heldLog) }, { exitCode: 1, stderr: bsdDenied('sessions/session.v4.jsonl') }]);
-  await assert.rejects(createBackupArchive(f.options), /open-boot\.log[\s\S]+重试失败[\s\S]+session\.v4\.jsonl/);
+  const f = await logFixture(t, [{ exitCode: 1, stderr: bsdDenied(rescueLog) }, { exitCode: 1, stderr: bsdDenied('sessions/session.v4.jsonl') }], {}, [rescueLog]);
+  await assert.rejects(createBackupArchive(f.options), /rescue-daemon\.log[\s\S]+重试失败[\s\S]+session\.v4\.jsonl/);
   assert.equal(f.calls.length, 2);
 });
 
