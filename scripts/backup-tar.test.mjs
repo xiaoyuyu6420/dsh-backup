@@ -207,6 +207,43 @@ test('#149 retries a locked rescue-daemon.log, alone or with the startup log', a
   }
 });
 
+test('#149 accumulates separate Windows denials before a successful archive', async t => {
+  const f = await logFixture(t, [
+    { exitCode: 1, stderr: bsdDenied(heldLog) },
+    { exitCode: 1, stderr: bsdDenied(rescueLog) },
+    { exitCode: 0 },
+  ], {}, [heldLog, rescueLog]);
+  const result = await createBackupArchive(f.options);
+  assert.deepEqual(result.omittedRuntimeLogs, [heldLog, rescueLog]);
+  assert.deepEqual(f.calls[1].spec.argv.slice(1, 2), ['--exclude=^.dsh/' + heldLog]);
+  assert.deepEqual(f.calls[2].spec.argv, [
+    BSD, '--exclude=^.dsh/' + heldLog, '--exclude=^.dsh/' + rescueLog, ...f.options.argv.slice(1),
+  ]);
+  assert.equal(await fs.readFile(f.archive, 'utf8'), 'complete');
+});
+
+test('repeating a denial after its exclusion stops immediately', async t => {
+  const f = await logFixture(t, Array(2).fill({ exitCode: 1, stderr: bsdDenied(rescueLog) }), {}, [rescueLog]);
+  await assert.rejects(createBackupArchive(f.options), /rescue-daemon\.log[\s\S]+重试失败[\s\S]+rescue-daemon\.log/);
+  assert.equal(f.calls.length, 2);
+});
+
+test('Windows log recovery stops after three retries even with new known logs', async t => {
+  const rels = [heldLog, rescueLog, 'profiles/a/rescue-daemon.log', 'profiles/b/rescue-daemon.log'];
+  const f = await logFixture(t, rels.map(rel => ({ exitCode: 1, stderr: bsdDenied(rel) })), {}, rels);
+  await assert.rejects(createBackupArchive(f.options), error => {
+    for (const rel of rels) assert.ok(error.message.includes(rel), rel);
+    return true;
+  });
+  assert.equal(f.calls.length, 4);
+});
+
+test('a different Windows crash during log recovery does not start Node launcher recovery', async t => {
+  const f = await logFixture(t, [{ exitCode: 1, stderr: bsdDenied(rescueLog) }, { exitCode: AV }], {}, [rescueLog]);
+  await assert.rejects(createBackupArchive(f.options), /rescue-daemon\.log[\s\S]+0xC0000005/);
+  assert.equal(f.calls.length, 2);
+});
+
 test('a readable runtime log is not excluded on the first attempt', async t => {
   const f = await logFixture(t, [{ exitCode: 0 }], {}, [heldLog, rescueLog]);
   assert.deepEqual(await createBackupArchive(f.options), { executable: BSD, retried: false });
