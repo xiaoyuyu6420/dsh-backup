@@ -10,45 +10,38 @@
 
 [English](README.en.md) | 简体中文
 
-**你所有的 DeepSeek Harness（DSH）工作数据都在一个目录里：`~/.dsh`。一次升级失败、一次误删、一次换电脑——没有备份，会话、设置、技能全没了。dsh-backup 用一条命令把它们找回来。**
+**DSH 升级翻车、误删会话或换电脑？先备份，再预览恢复。**
+
+备份 DeepSeek Harness（DSH）的会话、设置和技能。平时用面板查看和校验；即使 DSH 无法启动，也能打开备份目录里的独立救援工具。
+
+> **先核对版本：** [npm 稳定包 0.14.8](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-backup/v/0.14.8) 不支持 DSH 0.3 RC。使用 0.3 RC 时，请等兼容版本出现在 [npm](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-backup)，不要跳过宿主的版本检查。GitHub Releases 列表可能落后于 npm。
+
+### 先备份一次
+
+- **DSH 桌面端**：在应用内的插件管理器添加 `@xiaoyuyu6420/dsh-backup`。
+- **DSH Web**：运行下面的命令，然后重启。
 
 ```sh
-dsh plugin --profile web add @xiaoyuyu6420/dsh-backup   # 安装
-# 重启 dsh web，然后输入：
-/backup                                                  # → 一份带校验的备份落在 ~/Desktop/DSH Backups/
+dsh plugin --profile web add @xiaoyuyu6420/dsh-backup
 ```
 
-v0.9.0 全新安装的真实输出：
+打开 **插件 → dsh-backup → 立即备份**，或在会话里输入 `/backup`。默认保存在 **桌面 → DSH Backups**。用 `/backup list` 找到文件名，恢复前用 `/backup restore <归档名> --dry-run` 预览；确认时选同一份，不要再次选「最新」。
 
-```text
-备份完成: dsh-20260826-195150036.tar.gz
-sha256: 8f9ae6322ef782d21554981cf4547220d5bb3e64d7964a883317415ad54e3cbb
-轮换删除 0 份（保留 7 份）
-```
-
-不想敲命令也行：`dsh web` → 插件（Plugins）→ `@xiaoyuyu6420/dsh-backup` 详情页里有可视化面板——列备份、校验、恢复、删除、改设置，全都立即生效不用重启。旧版 DSH 的「设置 → 插件 → 备份」入口也保留。
-
-![备份面板](docs/assets/panel-backups.png)
-
-**三条承诺**（完整对齐与交付标准见 [ALIGNMENT.md](docs/ALIGNMENT.md)）：
-
-- 🔐 **凭据不离开本机** —— API Key / Token 默认脱敏，明文只留在本机 vault；要更强，可选口令加密备份（AES-256-GCM）。
-- ↩️ **恢复绝不静默覆盖** —— 恢复前先自动快照当前数据、预览要写入的内容，失败自动回滚。
-- 🧭 **装上就知道怎么用** —— 首屏三步引导 + 每个高级功能一句人话说明；三个 Tab（备份 / 恢复 / 设置），主按钮只有一个「立即备份」。
+![dsh-backup 备份面板：列表、校验和恢复入口](docs/assets/panel-backups.png)
 
 ## 它替你挡掉哪些事
 
 | 你担心的 | dsh-backup 做的事 |
 |---|---|
-| 「升级把环境搞坏了」 | 宿主版本一变就自动拍 `dsh-pre-upgrade-` 快照——放心试新版，坏了随时回滚 |
+| 「升级把环境搞坏了」 | 识别到受支持的宿主版本变化时留升级快照；升级前仍建议保留一份已校验的备份 |
 | 「我误删 / 改坏了东西」 | `/backup restore latest --dry-run` 先预览要恢复什么再动手；恢复失败自动回滚并给出结果回执 |
 | 「DSH 根本起不来了」 | 每次备份都会往备份目录放一个零依赖的**救援控制台**（`dsh-rescue` / `rescue.mjs`，或双击「点我恢复」）——不依赖 DSH 的网页版恢复界面 |
-| 「API Key 会被传到云上吗」 | 凭据默认脱敏，不进备份包；明文只存本机 vault，永不离开这台机器 |
+| 「API Key 会被传到云上吗」 | 默认只脱敏已识别的凭据路径。改过脱敏规则或单独备份凭据时，先检查归档内容再分享或同步 |
 | 「会话日志损坏了」 | `/backup doctor` 体检并从备份定点修复；损坏文件先隔离再入档，防止轮换把好副本也带走 |
 | 「升级后老会话打不开了」 | `/backup migrate-check` 迁移预检：升级前静态扫描全部会话，预测哪些会被新宿主拒绝、挂在哪条规则；旧版扁平凭据文件在宿主改写前自动存底 |
 | 「换新电脑了」 | GitHub 同步：`/backup github pull` 拉回云端备份，`restore --sync-deps` 顺手重装插件 |
-| 「备份悄悄坏了没人知道」 | 每份归档带 sha256，`/backup verify all` 随时体检；每日/每周分级保留，留得住有用的历史 |
-| 「我会忘记备份」 | `/backup auto 12`——每 12 小时自动跑，重启不中断，旧副本自动轮换（默认保留 7 份） |
+| 「备份悄悄坏了没人知道」 | 每份归档带校验文件，`/backup verify all` 可核对；校验通过不等于会话能打开；每日/每周分级保留，留得住有用的历史 |
+| 「我会忘记备份」 | `/backup auto 12`——每 12 小时自动跑，重启后继续按计划运行，保留份数依间隔与配置而定 |
 | 「换新电脑，插件和配置都要重装」 | 单文件 ZIP **导出/导入** + 本地 link:/file: 插件迁移；也能 WebDAV / S3 兼容 / Gist 多通道**推送**(跨机恢复走 GitHub 通道拉取或 ZIP 导入) |
 | 「想从别的 AI 工具搬过来」 | 从 Claude Code / Cursor / Codex 读取**技能与全局指令**，预览后导入（MCP 只检测报告） |
 | 「想回到对话里的某个时刻」 | 会话 **Rewind 分叉**：从指定轮次开新分支，原会话完整保留 |
