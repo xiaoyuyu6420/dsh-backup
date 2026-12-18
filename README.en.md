@@ -10,7 +10,9 @@
 
 English | [简体中文](README.md)
 
-**Your entire DeepSeek Harness (DSH) workspace lives in one folder: `~/.dsh`. One failed upgrade, one accidental delete, one new laptop — without a backup, sessions, settings and skills are all gone. dsh-backup gives them back with one command.**
+**Back up DeepSeek Harness sessions, settings, and skills stored in its data directory (`~/.dsh` by default). Preview the archive before restoring it.**
+
+Shared skills outside that directory (usually `~/.agents/skills`) and project skills are not included. Back them up separately if you use them.
 
 ```sh
 dsh plugin --profile web add @xiaoyuyu6420/dsh-backup   # install
