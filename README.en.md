@@ -10,7 +10,9 @@
 
 English | [简体中文](README.md)
 
-**Your entire DeepSeek Harness (DSH) workspace lives in one folder: `~/.dsh`. One failed upgrade, one accidental delete, one new laptop — without a backup, sessions, settings and skills are all gone. dsh-backup gives them back with one command.**
+**Back up DeepSeek Harness sessions, settings, and skills stored in its data directory (`~/.dsh` by default). Preview the archive before restoring it.**
+
+Shared skills outside that directory (usually `~/.agents/skills`) and project skills are not included. Back them up separately if you use them.
 
 ```sh
 dsh plugin --profile web add @xiaoyuyu6420/dsh-backup   # install
@@ -32,8 +34,8 @@ Prefer clicking? There's a visual panel in `dsh web` → Plugins → `@xiaoyuyu6
 
 **Three promises** (full parity & delivery standard in [ALIGNMENT.md](docs/ALIGNMENT.md)):
 
-- 🔐 **Credentials never leave this machine** — API keys / tokens are redacted by default; plaintext lives only in the local vault. For more, opt into password-encrypted backups (AES-256-GCM).
-- ↩️ **Restore never overwrites silently** — the current data is auto-snapshotted and the write-back is previewed first; a failed restore rolls back automatically.
+- 🔐 **Known credential paths are redacted by default.** Keys saved elsewhere may still be included. Check archives before sharing and use a password-encrypted backup when it contains secrets.
+- ↩️ **Preview before restoring.** The panel previews before confirmation. With slash commands, preview explicitly with `--dry-run`; running without that flag writes data.
 - 🧭 **You'll know what to do from the start** — a three-step onboarding plus one plain-sentence explanation per advanced feature; three tabs (Backup / Restore / Settings) with a single primary action: "Back up now".
 
 ## Why you want this
@@ -41,9 +43,9 @@ Prefer clicking? There's a visual panel in `dsh web` → Plugins → `@xiaoyuyu6
 | Fear | What dsh-backup does about it |
 |---|---|
 | "An upgrade broke my setup" | Auto-takes a `dsh-pre-upgrade-` snapshot the moment the host version changes — try the new release, roll back if it bites |
-| "I deleted / broke something" | `/backup restore latest --dry-run` previews exactly what comes back; a failed restore auto-rolls-back and shows a result receipt |
+| "I deleted / broke something" | Select an archive in the panel, review the preview, and confirm; for slash commands, follow the exact-file steps below |
 | "DSH won't even boot anymore" | Every backup drops a zero-dependency **rescue console** (`dsh-rescue` / `rescue.mjs`, or double-click「点我恢复」) next to the archives — a web UI that restores outside of DSH |
-| "My API keys will end up in a cloud backup" | Credentials are redacted from archives by default; plaintext only ever lives in a local vault on your machine |
+| "Could my API keys end up in a cloud backup?" | Default redaction covers known credential paths only. Check the archive before sharing or syncing it |
 | "My session logs got corrupted" | `/backup doctor` scans and repairs session logs from a known-good backup; corrupt files are quarantined before they rotate away |
 | "Old sessions won't open after an upgrade" | `/backup migrate-check` statically predicts which sessions the new host will refuse (and under which rule) before you upgrade; the credential sentinel preserves pre-migration copies of legacy `.credentials.yaml` |
 | "I got a new machine" | GitHub sync: `/backup github pull` fetches remote archives, `restore --sync-deps` reinstalls plugins |
@@ -88,8 +90,9 @@ Want it on a schedule? `/backup auto 12` (every 12 hours; `off` stops it, `statu
 | Back up now | `/backup` |
 | Typed backup (selected types only) | `/backup --types skills,sessions` (types: `credentials`·`mcp`·`skills`·`sessions`·`settings`·`profiles`; `--only` works too) |
 | Schedule (survives restarts) | `/backup auto 12` · `off` · `status` |
-| Restore (preview first) | `/backup restore latest --dry-run` |
-| Restore for real | `/backup restore latest` |
+| Find the archive filename | `/backup list` |
+| Preview that exact archive (no writes) | `/backup restore <archive filename> --dry-run` |
+| Restore the same file after reviewing | `/backup restore <archive filename>` |
 | Typed restore (merge, other types untouched) | `/backup restore <archive> --types skills` |
 | List backups | `/backup list` |
 | Verify integrity | `/backup verify [prefix\|all]` |
@@ -114,7 +117,7 @@ Prerequisite: GitHub sync was configured on the old one ([setup](docs/advanced.z
 
 1. Install the plugin, set the same `githubRepo`
 2. `/backup github pull` — fetch the remote backups
-3. `/backup restore latest --sync-deps` — restore and reinstall plugin dependencies
+3. Find the filename with `/backup list`, preview with `/backup restore <archive filename> --dry-run`, then run `/backup restore <archive filename> --sync-deps` for that same file to restore and reinstall plugin dependencies.
 4. Restart `dsh`
 
 ## FAQ
@@ -122,7 +125,7 @@ Prerequisite: GitHub sync was configured on the old one ([setup](docs/advanced.z
 **Can Windows backups continue while dsh-drydock is writing a startup log?** If Windows tar explicitly reports that it cannot read a profile's `open-boot.log` or `open-boot-window.stderr.log`, the plugin retries once, excluding only the reported logs. The receipt, list, and verification report the omissions and retention leaves previous backups untouched. Readable logs are unaffected. Read failures on other files, including sessions, still fail the backup. A matching SHA-256 attests to the archive bytes, not which files made it into the archive.
 
 **Are my API keys / credentials inside the archive?**
-No. Known credential files are redacted before archiving; the plaintext stays in a local vault that never leaves the machine. Restoring puts them back.
+Possibly. Default redaction covers known credential paths, not keys stored in arbitrary files. `--types credentials` includes credentials. Do not share unencrypted credential archives or upload the local credential vault as a backup attachment.
 
 **What exactly gets backed up?**
 Everything under `~/.dsh` — sessions, settings, skills, plugin config — minus your exclude patterns and `node_modules`.
