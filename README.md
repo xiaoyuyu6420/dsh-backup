@@ -12,7 +12,9 @@
 
 **DSH 升级翻车、误删会话或换电脑？先备份，再预览恢复。**
 
-备份 DeepSeek Harness（DSH）的会话、设置和技能。平时用面板查看和校验；即使 DSH 无法启动，也能打开备份目录里的独立救援工具。
+备份 DeepSeek Harness（DSH）数据目录里的会话、设置和技能（默认 `~/.dsh`）。平时用面板查看和校验；即使 DSH 无法启动，也能打开备份目录里的独立救援工具。
+
+数据目录之外的共享技能（通常在 `~/.agents/skills`）和项目技能不在归档里，换电脑前请另备。
 
 > **先核对版本：** [npm 稳定包 0.14.8](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-backup/v/0.14.8) 不支持 DSH 0.3 RC。使用 0.3 RC 时，请等兼容版本出现在 [npm](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-backup)，不要跳过宿主的版本检查。GitHub Releases 列表可能落后于 npm。
 
