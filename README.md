@@ -34,7 +34,7 @@ dsh plugin --profile web add @xiaoyuyu6420/dsh-backup
 | 你担心的 | dsh-backup 做的事 |
 |---|---|
 | 「升级把环境搞坏了」 | 识别到受支持的宿主版本变化时留升级快照；升级前仍建议保留一份已校验的备份 |
-| 「我误删 / 改坏了东西」 | `/backup restore latest --dry-run` 先预览要恢复什么再动手；恢复失败自动回滚并给出结果回执 |
+| 「我误删 / 改坏了东西」 | 面板内选定归档，先预览再确认；命令行按下方步骤预览并恢复同一归档 |
 | 「DSH 根本起不来了」 | 每次备份都会往备份目录放一个零依赖的**救援控制台**（`dsh-rescue` / `rescue.mjs`，或双击「点我恢复」）——不依赖 DSH 的网页版恢复界面 |
 | 「API Key 会被传到云上吗」 | 默认只脱敏已识别的凭据路径。改过脱敏规则或单独备份凭据时，先检查归档内容再分享或同步 |
 | 「会话日志损坏了」 | `/backup doctor` 体检并从备份定点修复；损坏文件先隔离再入档，防止轮换把好副本也带走 |
@@ -83,8 +83,9 @@ dsh plugin --profile web add github:xiaoyuyu6420/dsh-backup
 | 立即备份 | `/backup` |
 | 分类型备份（只备份选中类型） | `/backup --types skills,sessions`（可选：`credentials`·`mcp`·`skills`·`sessions`·`settings`·`profiles`；`--only` 同义） |
 | 定时备份（重启不中断） | `/backup auto 12` · `off` · `status` |
-| 恢复（先预览） | `/backup restore latest --dry-run` |
-| 正式恢复 | `/backup restore latest` |
+| 找到要恢复的文件名 | `/backup list` |
+| 预览指定归档（不写入） | `/backup restore <归档名> --dry-run` |
+| 确认后恢复同一个文件 | `/backup restore <归档名>` |
 | 分类型恢复（merge，不动其他类型） | `/backup restore <归档> --types skills` |
 | 列出备份 | `/backup list` |
 | 校验完整性 | `/backup verify [前缀\|all]` |
@@ -109,7 +110,7 @@ dsh plugin --profile web add github:xiaoyuyu6420/dsh-backup
 
 1. 新电脑装好插件，配置里填同一个 `githubRepo`
 2. `/backup github pull` —— 拉回云端备份
-3. `/backup restore latest --sync-deps` —— 恢复并重装插件依赖
+3. 用 `/backup list` 找到归档名，用 `/backup restore <归档名> --dry-run` 预览，再用 `/backup restore <归档名> --sync-deps` 恢复同一份归档并重装插件依赖。
 4. 重启 `dsh`
 
 ## 常见问题
@@ -117,7 +118,7 @@ dsh plugin --profile web add github:xiaoyuyu6420/dsh-backup
 **Windows 上 dsh-drydock 正在写启动日志，备份还能继续吗？** 如果 Windows 自带的 tar 明确报告某个 profile 的 `open-boot.log`、`open-boot-window.stderr.log` 或 `rescue-daemon.log` 无法读取，备份只排除本次确认报错的日志并重试（最多三次）。备份回执、列表和校验会标记漏掉的日志，本次不删除旧备份。能读取的日志不受影响。其他文件（包括会话）读不到时，备份仍会报错，不会把不完整的包当成成功。SHA-256 一致只说明已生成的归档没有变化。
 
 **API Key / 密码会进备份包吗？**
-不会。已知的凭据文件打包前会脱敏，明文留在本机 vault 里不离开这台机器；恢复时自动还原。
+不能保证。默认脱敏只覆盖已知的凭据路径；手动保存在其他文件里的密钥可能仍在归档中。`--types credentials` 会收录凭据，不要分享明文归档，也不要把本机凭据库当备份附件上传。
 
 **到底备份了什么？**
 `~/.dsh` 下的全部——会话、设置、技能、插件配置——减去你配置的排除模式和 `node_modules`。
