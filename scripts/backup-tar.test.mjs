@@ -155,7 +155,15 @@ test('the real Node runner preserves cwd, Unicode argv, environment and exit sta
     cwd: f.options.cwd, env: { ...process.env, BACKUP_TEST_VALUE: 'synthetic' }, encoding: 'utf8', timeout: 10000,
   });
   assert.equal(result.status, 7, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), { cwd: await fs.realpath(f.options.cwd), args: values, env: 'synthetic' });
+  const { cwd, ...reported } = JSON.parse(result.stdout);
+  const [expectedDir, actualDir] = await Promise.all([fs.stat(f.options.cwd, { bigint: true }), fs.stat(cwd, { bigint: true })]);
+  // Windows may report the same temp path in 8.3 form; verify directory identity.
+  if (expectedDir.ino !== 0n && actualDir.ino !== 0n) {
+    assert.deepEqual([actualDir.dev, actualDir.ino], [expectedDir.dev, expectedDir.ino]);
+  } else {
+    assert.equal(await fs.realpath(cwd), await fs.realpath(f.options.cwd));
+  }
+  assert.deepEqual(reported, { args: values, env: 'synthetic' });
 });
 
 test('the real Node runner reports launch failure without claiming success', () => {
