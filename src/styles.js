@@ -429,7 +429,14 @@ const PANEL_CSS = `
 
 /* ── 主 CTA / 信息条 ─────────────────────────────────── */
 [data-dsh-backup] .dsb-hero { padding: 18px 18px; }
-[data-dsh-backup] .dsb-overview { container-type: inline-size; }
+[data-dsh-backup] .dsb-overview { container-type: inline-size; min-width: 0; }
+[data-dsh-backup] .dsb-overview .dsb-badge { display: inline-block; max-width: 100%; box-sizing: border-box; white-space: normal; overflow-wrap: anywhere; }
+[data-dsh-backup] .dsb-overview > .dsb-row > label { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+[data-dsh-backup] .dsb-overview > .dsb-row > label > span { white-space: normal; overflow-wrap: anywhere; }
+[data-dsh-backup] .dsb-overview > .dsb-row input { max-width: 100%; min-width: 0; box-sizing: border-box; }
+[data-dsh-backup] .dsb-overview .dsb-flow-heading { max-width: 100%; min-width: 0; }
+[data-dsh-backup] .dsb-overview :is(.dsb-flow-heading strong, button) { overflow-wrap: anywhere; }
+[data-dsh-backup] .dsb-overview button { max-width: 100%; box-sizing: border-box; }
 [data-dsh-backup] .dsb-console-head {
   --dsb-accent: #8fadc8;
   padding: 20px;

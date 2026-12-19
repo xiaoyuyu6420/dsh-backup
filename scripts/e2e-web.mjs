@@ -228,7 +228,23 @@ try {
   const collapseSidebar = page.getByRole('button', { name: label('Collapse sidebar', '收起侧边栏'), exact: true });
   if (surface === 'plugins' && await collapseSidebar.isVisible()) await collapseSidebar.click();
   await page.setViewportSize({ width: 390, height: 844 });
-  check('overview fits its container at 390px', await overview.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  // The host can animate its sidebar across a viewport change; measure the
+  // settled plugin without suppressing or clipping real horizontal overflow.
+  const measureOverview = el => ({
+    width: el.clientWidth, scrollWidth: el.scrollWidth,
+    overflowing: [...el.querySelectorAll('*')].filter(child => {
+      const bounds = child.getBoundingClientRect();
+      return bounds.width && bounds.right > el.getBoundingClientRect().right + 1;
+    }).slice(0, 8).map(child => child.className || child.tagName),
+  });
+  const deadline = Date.now() + 3000;
+  let overviewSize = await overview.evaluate(measureOverview);
+  while (overviewSize.scrollWidth > overviewSize.width + 1 && Date.now() < deadline) {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    overviewSize = await overview.evaluate(measureOverview);
+  }
+  if (overviewSize.scrollWidth > overviewSize.width + 1) console.error('Overview layout at 390px:', overviewSize);
+  check('overview fits its container at 390px', overviewSize.width > 0 && overviewSize.scrollWidth <= overviewSize.width + 1);
   await restoreLatest.click({ trial: true });
   await overview.screenshot({ path: path.join(dir, 'overview-mobile.png') });
   if (captureAll) {
