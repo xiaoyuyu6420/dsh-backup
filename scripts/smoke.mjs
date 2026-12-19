@@ -1206,7 +1206,12 @@ async function main() {
 
         // 空目标机恢复：整个 .dsh 删掉，rescue 独立拉回（vault 凭据还原）
         await fs.rm(env23.dsh, { recursive: true, force: true });
-        const res = r(['restore', 'latest', '--yes']);
+        const preview = r(['restore', 'latest']);
+        const exact = preview.stdout.match(/归档: (.+)/)?.[1]?.trim();
+        ok(preview.status === 0 && Boolean(exact), 'rescue previews the exact archive name');
+        const legacyApply = r(['restore', 'latest', '--yes']);
+        ok(legacyApply.status !== 0 && legacyApply.stderr.includes('完整归档文件名'), 'rescue refuses ambiguous latest confirmation');
+        const res = r(['restore', exact, '--yes']);
         ok(res.status === 0 && res.stdout.includes('恢复完成'), `rescue restore --yes: ${(res.stdout || res.stderr).split('\n').slice(0, 2).join(' | ')}`);
         ok(await fs.readFile(path.join(env23.dsh, 'settings.json'), 'utf8') === '{"a":1}', 'rescue 恢复出 settings.json');
         ok(await fs.readFile(path.join(env23.dsh, '.credentials.yaml'), 'utf8').then(() => true, () => false), 'rescue 从 vault 还原凭据');
@@ -1302,6 +1307,11 @@ async function main() {
         ok(!((await tarList(env24.root, qArchive)).some((e) => e.includes('raw-q/session.jsonl'))), '损坏会话文件不在归档内（目录壳可有）');
         const qMeta = JSON.parse(await fs.readFile(`${env24.root}/${qArchive}.meta.json`, 'utf8'));
         ok(Array.isArray(qMeta.quarantined) && qMeta.quarantined.some((p) => p.includes('raw-q')), 'meta.quarantined 记录隔离清单');
+        const panelQ = mock24.services.find(s => s.name === 'backupPanel');
+        const coverageQ = (await panelQ.status()).backups.find(b => b.name === qArchive);
+        ok(coverageQ?.coverage === 'incomplete' && coverageQ.quarantinedCount === 1, '文件校验通过时，面板仍收到真实归档的会话隔离计数');
+        const verifyQ = await panelQ.verify(qArchive);
+        ok(verifyQ.ok && verifyQ.summary.includes('1 个损坏会话文件未入档'), '校验归档不再把缺少会话的归档称为完整');
         const preQ = await mock24.handler(`restore ${qArchive.replace('.tar.gz', '')} --dry-run`);
         ok(preQ.kind === 'success' && preQ.text.includes('体检隔离'), '恢复预检提示隔离文件');
         const repQ = await mock24.tool().execute({ mode: 'doctor', selector: goodBk.replace('.tar.gz', ''), repair: true }, {});
@@ -1680,6 +1690,13 @@ async function main() {
         const u1b = await run29('update');
         ok(u1b.kind === 'error' && u1b.text.includes('1.0.0') && u1b.text.includes('9.9.9') && u1b.text.includes('--latest'),
           `更新未生效时如实报错并给出手动命令: ${u1b.text.split('\n').join(' | ').slice(0, 140)}`);
+        // (a3) 另一次执行返回 0，但该 profile 缺少已安装插件的 manifest。
+        await fs.rm(path.join(profDir, 'package.json'));
+        const unknown = await mock29.services.find(s => s.name === 'backupPanel').update();
+        ok(unknown.ok === false && unknown.updated === false && unknown.current === null
+          && unknown.latest === '9.9.9' && unknown.summary.includes('未能核实安装版本')
+          && unknown.summary.includes('dsh-pre-upgrade-') && !unknown.summary.includes('已更新到'),
+        `读不到实际版本时不把目标版本冒充结果，保留快照回执: ${unknown.summary.split('\n')[0]}`);
         // (b) 网络失败：check 与 update 都静默降级为可读错误，绝不抛异常阻断
         globalThis.fetch = async () => { throw new Error('ENOTFOUND registry.npmjs.org'); };
         const c2 = await run29('check-update');
@@ -2272,7 +2289,7 @@ async function main() {
         // 38c verify 免口令（sha256 算的是密文，完整性校验不需要口令）
         const vv38 = await panel38.verify('all', undefined);
         ok(vv38.ok === true && Array.isArray(vv38.results) && vv38.results.length > 0 && vv38.results.every((r) => r.ok), '38 verify all 免口令通过');
-        ok(String(vv38.summary).includes('加密归档：完整性校验无需口令'), '38 verify 提示「完整性校验无需口令」');
+        ok(String(vv38.summary).includes('解密参数格式有效；尚未验证口令'), '38 verify 区分密文/解密参数检查与口令认证');
 
         // 38d restore 口令错误 → 人话报错（不泄露 raw crypto 异常）
         const badR = await panel38.restore(undefined, false, undefined, undefined, 'wrong-pw');

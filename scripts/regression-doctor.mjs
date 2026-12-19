@@ -95,7 +95,20 @@ try {
     assert.match(migration.text, /跳过|未预检|未验证|未能判定/); assert.doesNotMatch(migration.text, /doctor 体检会按损坏处理/);
   });
   await fs.mkdir(t.root, { recursive: true });
-  const today = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+  // v4 origins must survive both archive validation and standalone repair.
+  const child = (origin, parentSession) => JSON.stringify({
+    ...JSON.parse(header), id: origin, isSeeded: false, origin, parentSession,
+  }) + '\n';
+  const children = ['side', 'rewind'].map(origin => ({
+    origin, file: `${t.dsh}/sessions/${origin}/session.v4.jsonl`,
+  }));
+  for (const { origin, file } of children) {
+    await fs.mkdir(`${t.dsh}/sessions/${origin}`, { recursive: true });
+    await fs.writeFile(file, child(origin, 'archived'));
+  }
+  // Archive names use local time. UTC sentinels can fall in a different retention day.
+  const now = new Date();
+  const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('');
   const old = ['000000001', '000000002'].map((stamp) => `${t.root}/dsh-${today}-${stamp}.tar.gz`);
   for (const p of old) await fs.writeFile(p, 'synthetic rotation sentinel');
   const backup = await panel.backup(1);
@@ -110,9 +123,18 @@ try {
   check('archived unverified bytes are exact', () => { assert.equal(extracted.status, 0); assert.deepEqual(extracted.stdout, large); });
   const meta = JSON.parse(await fs.readFile(`${backup.path}.meta.json`, 'utf8'));
   check('archive metadata persists verification limits', () => { assert.equal(meta.archiveStatus, 'unverified'); assert.equal(meta.validation.unverified[0].rel, rel); });
+  for (const { origin, file } of children) {
+    assert.ok(entries.includes(`.dsh/sessions/${origin}/session.v4.jsonl`));
+    await fs.writeFile(file, child(origin, 'current'));
+  }
   const standalone = spawnSync(process.execPath, [`${t.root}/rescue.mjs`, 'doctor', '--repair'], { env: { ...process.env, DSH_HOME: t.dsh }, encoding: 'utf8' });
   check('copied standalone rescue never repairs over-limit content', () => { assert.equal(standalone.status, 0, standalone.stderr); assert.match(standalone.stdout, /未能深度校验/); });
   assert.deepEqual(await fs.readFile(largeFile), large);
+  for (const { origin, file } of children) {
+    const actual = await fs.readFile(file, 'utf8');
+    check(`rescue preserves live ${origin} lineage`, () => assert.equal(actual, child(origin, 'current')));
+    await fs.rm(file);
+  }
   const preview = await mock.handler(`restore ${backup.path.split('/').pop()} --dry-run`);
   check('restore preview carries unverified-content warning', () => assert.match(preview.text, /会话未全部验证/));
   // A broken current log restored from an oversized backup must not claim healthy.

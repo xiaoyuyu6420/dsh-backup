@@ -5,7 +5,6 @@ name: Host compat
 # issue 列表即兼容性健康日志；上游由每日 ZCode 巡检盯本 workflow 是否按时运行。
 
 on:
-  pull_request:
   schedule:
     - cron: '0 22 * * *' # UTC 22:00 = 北京时间 06:00
   workflow_dispatch:
@@ -27,28 +26,22 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
 
       - name: Install pnpm
         run: npm i -g pnpm@11.24.0
 
       - name: Install latest dsh host
-        run: npm i -g @deepseek-ai/dsh@latest
+        run: |
+          npm i -g @deepseek-ai/dsh@latest
+          node --version
+          dsh --version
 
-      # Pack this checkout, then install it into an isolated real host profile.
-      - name: Install repo dependencies
-        env:
-          npm_config_minimum_release_age: 0
-          npm_config_minimumReleaseAge: 0
-        run: pnpm install
-
-      # 本 job 的职责就是追新：显式豁免 pnpm 默认 24h 冷却期，
-      # 否则新列车发布后 24h 内本巡检必然红（与日常 CI 的默认防线不冲突）。
       - name: Run isolated-host e2e against latest train
         env:
           npm_config_minimum_release_age: 0
           npm_config_minimumReleaseAge: 0
-        run: node scripts/e2e-host.mjs
+        run: npm run test:host
 
       - name: Open or update issue on failure
         if: failure() && github.event_name == 'schedule'
@@ -61,7 +54,6 @@ jobs:
           Host compat e2e failed against the latest `@deepseek-ai/dsh`.
 
           - Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          - Time: ${{ github.event.head_commit.timestamp || github.run_started_at }}
 
           Likely causes: new rc train broke peer ranges (`^0.1.x-rc.n` semver prerelease trap), client preload contract change, or settings/webserver API drift. See docs/compatibility.md for the upgrade SOP.
           EOF

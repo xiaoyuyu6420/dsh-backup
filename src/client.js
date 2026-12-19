@@ -28,17 +28,39 @@ const statusSchema = z.object({
   dshHome: z.string(),
   keepDefault: z.number().int(),
   autoHours: z.number().int(),
+  autoKeepRecent: z.number().int().positive().nullable().optional(),
+  weeklySchedules: z.array(z.object({
+    day: z.number().int().min(1).max(7), time: z.string(),
+  })).optional(),
   lastAuto: z.string().nullable(),
   autoNotice: z.string().optional(),
+  receipts: z.object({
+    verification: z.object({
+      at: z.string(),
+      state: z.enum(['verified', 'failed', 'stale']),
+      reason: z.enum(['sidecar', 'mismatch', 'encryption']).optional(),
+      encrypted: z.boolean().optional(),
+      source: z.enum(['auto', 'manual']).optional(),
+    }).nullable(),
+    restore: z.object({
+      name: z.string(),
+      at: z.string(),
+      state: z.enum(['written', 'failed']),
+    }).nullable(),
+  }).optional(),
   backups: z.array(z.object({
     name: z.string(),
     size: z.number().int().nullable(),
+    encrypted: z.boolean().optional(),
     omittedRuntimeLogs: z.array(z.string()).optional(),
+    coverage: z.enum(['complete', 'incomplete', 'unverified', 'unknown']).optional(),
+    quarantinedCount: z.number().int().nonnegative().optional(),
   })),
   typedBackups: z.array(z.object({
     name: z.string(),
     size: z.number().int().nullable(),
     types: z.array(z.string()),
+    encrypted: z.boolean().optional(),
   })).optional(),
 });
 
@@ -76,6 +98,7 @@ const restoreSchema = z.object({
   // 恢复预检提示（🔐凭据/📦依赖/⚠️跨机）与目标是否已有数据——预览弹窗渲染用
   preflight: z.array(z.string()).optional(),
   targetExists: z.boolean().nullable().optional(),
+  previewIdentity: z.string().optional(),
   // 分类型 merge 恢复（types 非空时出现）
   merge: z.boolean().optional(),
   types: z.array(z.string()).optional(),
@@ -392,6 +415,7 @@ const tokenParam = { name: 'token', wire: 'token', source: 'json', codec: strict
 const setGithubTokenSchema = z.object({ ok: z.boolean(), tokenSet: z.boolean().optional(), summary: z.string() });
 const repoParam = { name: 'repo', wire: 'repo', source: 'json', codec: strictCodec('dsh-backup/types#repo', z.string().optional()), acceptsUndefined: true };
 const typesParam = { name: 'types', wire: 'types', source: 'json', codec: strictCodec('dsh-backup/types#types', z.array(z.string()).optional()), acceptsUndefined: true };
+const previewIdentityParam = { name: 'previewIdentity', wire: 'previewIdentity', source: 'json', codec: strictCodec('dsh-backup/types#previewIdentity', z.string().optional()), acceptsUndefined: true };
 const passwordParam = { name: 'password', wire: 'password', source: 'json', codec: strictCodec('dsh-backup/types#password', z.string().optional()), acceptsUndefined: true };
 const optionsParam = { name: 'options', wire: 'options', source: 'json', codec: strictCodec('dsh-backup/types#options', z.object({}).passthrough()) };
 const channelParam = { name: 'channel', wire: 'channel', source: 'json', codec: strictCodec('dsh-backup/types#channel', z.string()) };
@@ -431,7 +455,7 @@ export const BACKUP_REMOTE = Object.freeze({
     strictDescriptor('status', [], statusSchema, false),
     strictDescriptor('backup', [keepParam, typesParam, passwordParam], backupSchema, true),
     strictDescriptor('verify', [selectorParam], verifySchema, true),
-    strictDescriptor('restore', [selectorParam, dryRunParam, typesParam, syncDepsParam, passwordParam], restoreSchema, true),
+    strictDescriptor('restore', [selectorParam, dryRunParam, typesParam, syncDepsParam, passwordParam, previewIdentityParam], restoreSchema, true),
     strictDescriptor('setAuto', [hoursParam], setAutoSchema, false),
     strictDescriptor('githubStatus', [], githubStatusSchema, false),
     strictDescriptor('githubSyncNow', [], githubSyncSchema, true),
@@ -555,7 +579,7 @@ export function apply(ctx) {
         status: async () => unwrap(await ns().status()),
         backup: async (keep, types, password) => unwrap(await ns().backup(keep, types, password)),
         verify: async (selector) => unwrap(await ns().verify(selector)),
-        restore: async (selector, dryRun, types, syncDeps, password) => unwrap(await ns().restore(selector, dryRun, types, syncDeps, password)),
+        restore: async (selector, dryRun, types, syncDeps, password, previewIdentity) => unwrap(await ns().restore(selector, dryRun, types, syncDeps, password, previewIdentity)),
         setAuto: async (hours) => unwrap(await ns().setAuto(hours)),
         githubStatus: async () => unwrap(await ns().githubStatus()),
         githubSyncNow: async () => unwrap(await ns().githubSyncNow()),

@@ -155,7 +155,7 @@ test('the real Node runner preserves cwd, Unicode argv, environment and exit sta
     cwd: f.options.cwd, env: { ...process.env, BACKUP_TEST_VALUE: 'synthetic' }, encoding: 'utf8', timeout: 10000,
   });
   assert.equal(result.status, 7, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), { cwd: f.options.cwd, args: values, env: 'synthetic' });
+  assert.deepEqual(JSON.parse(result.stdout), { cwd: await fs.realpath(f.options.cwd), args: values, env: 'synthetic' });
 });
 
 test('the real Node runner reports launch failure without claiming success', () => {
@@ -187,7 +187,7 @@ test('known Windows runtime logs are excluded only after an explicit failure, wi
   const f = await logFixture(t, [{ exitCode: 1, stderr: [bsdDenied(heldLog), bsdDenied(second), bsdTail].join('\r\n') }, { exitCode: 0 }], {}, [heldLog, second]);
   f.options.argv[0] = 'tar';
   assert.deepEqual(await createBackupArchive(f.options), { executable: 'tar', retried: true, omittedRuntimeLogs: [heldLog, second] });
-  assert.deepEqual(f.calls[1].spec.argv, ['tar', '--exclude=^.dsh/profiles/web/open-boot.log', '--exclude=^.dsh/profiles/测试[[]web[]]/open-boot-window.stderr.log', ...f.options.argv.slice(1)]);
+  assert.deepEqual(f.calls[1].spec.argv, ['tar', '--exclude=^.dsh/profiles/web/open-boot.log', '--exclude=^.dsh/profiles/测试\\[web\\]/open-boot-window.stderr.log', ...f.options.argv.slice(1)]);
   assert.equal(await fs.readFile(f.archive, 'utf8'), 'complete');
 });
 

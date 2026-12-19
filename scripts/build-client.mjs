@@ -8,6 +8,7 @@
  * 在用户机器上构建。开发流程：改 src/ 后运行 `node scripts/build-client.mjs`。
  */
 import { build } from 'esbuild';
+import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,7 +37,8 @@ const PLATFORM_EXTERNALS = [
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.resolve(HERE, '..', 'lib', 'client.js');
 
-await mkdir(path.dirname(OUT), { recursive: true });
+const checkOnly = process.argv.includes("--check");
+if (!checkOnly) await mkdir(path.dirname(OUT), { recursive: true });
 
 await build({
   entryPoints: [path.resolve(HERE, '..', 'src', 'client.js')],
@@ -60,8 +62,13 @@ await build({
   write: false,
 }).then(async (result) => {
   for (const file of result.outputFiles) {
-    await writeFile(file.path, file.text);
+    if (checkOnly) {
+      assert.ok(Buffer.from(file.contents).equals(await readFile(file.path)),
+        'lib/client.js is stale. Run npm run build with frozen dependencies and commit the result.');
+    } else {
+      await writeFile(file.path, file.contents);
+    }
   }
   const size = (await readFile(OUT)).length;
-  console.log(`built ${path.relative(process.cwd(), OUT)} (${(size / 1024).toFixed(1)} KB)`);
+  console.log(`${checkOnly ? "verified" : "built"} ${path.relative(process.cwd(), OUT)} (${(size / 1024).toFixed(1)} KB)`);
 });

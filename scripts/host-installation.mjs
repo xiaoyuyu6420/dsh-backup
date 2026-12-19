@@ -18,5 +18,6 @@ export function hostInstallation(root) {
     cli: path.resolve(path.dirname(packageFile), pkg.bin.dsh),
     catalog: baseRequire.resolve('@deepseek-ai/dsh-session-format-catalog'),
     session: baseRequire.resolve('@deepseek-ai/dsh-session'),
+    resolveSessionStore: () => baseRequire.resolve('@deepseek-ai/dsh-session-store'),
   };
 }

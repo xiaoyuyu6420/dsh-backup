@@ -6,7 +6,7 @@
  * 全部动作经注入的 panel API 走 `backupPanel` Remote，组件自身只持有视图状态。
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 /** 从归档名解析展示时间：dsh-YYYYMMDD-HHMMSSmmm → YYYY-MM-DD HH:MM:SS。 */
 function stampOf(name) {
@@ -58,6 +58,10 @@ export function BackupTab({ panel, t }) {
   const [banner, setBanner] = useState(null);
   const [hoursInput, setHoursInput] = useState('12');
   const [pending, setPending] = useState(null);
+  const [lockedRestore, setLockedRestore] = useState(null);
+  const [restorePassword, setRestorePassword] = useState('');
+  const [unlockError, setUnlockError] = useState('');
+  const confirmedPassword = useRef(undefined);
   const [repoInput, setRepoInput] = useState('');
   const [tokenInput, setTokenInput] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(null);
@@ -181,10 +185,13 @@ export function BackupTab({ panel, t }) {
     }
   };
 
-  const backupNow = () => { const pwd = encryptPassword.trim() || undefined; void run('backup', () => panel.backup(undefined, undefined, pwd)).then(() => { setEncryptPassword(''); reload(); }); };
+  const backupNow = () => {
+    const pwd = encryptPassword || undefined;
+    void run('backup', () => panel.backup(undefined, undefined, pwd)).then(() => { setEncryptPassword(''); reload(); });
+  };
   const backupTypedNow = () => { void run('backup-typed', () => panel.backup(undefined, [...typeSel])).then(reload); };
   const verifyAll = () => { void run('verify-all', () => panel.verify('all')).then(reload); };
-  const verifyOne = (name) => { void run(`verify:${name}`, () => panel.verify(name)); };
+  const verifyOne = (name) => { void run(`verify:${name}`, () => panel.verify(name)).then(reload); };
   const setAuto = (hours) => { void run('auto', () => panel.setAuto(hours)).then(reload); };
   const syncNow = () => { void run('github-sync', () => panel.githubSyncNow()).then(reload); };
   const pullNow = () => { void run('github-pull', () => panel.githubPull()).then(reload); };
@@ -507,52 +514,82 @@ export function BackupTab({ panel, t }) {
     return () => { current = false; };
   }, [settings, update, panel]);
 
-  // 预览刻意不走 run()：dry-run 的 summary 已由弹窗承载，再落横幅会重复。
-  const previewRestore = async (name, types) => {
+  const closeRestore = () => {
     setPending(null);
-    // 勾选状态在每次打开预览时重置——取消/Esc/背板退出不会走到 confirmRestore，
-    // 残留的勾选会让下一次恢复"默认重装依赖"（review P1-2）
+    setLockedRestore(null);
+    setRestorePassword('');
+    setUnlockError('');
+    confirmedPassword.current = undefined;
+  };
+
+  // Preview is read-only; a successful unlock still requires explicit confirmation.
+  const previewRestore = async (name, types, password) => {
+    setPending(null);
     setSyncDeps(false);
     setBusy(`restore:${name}`);
-    try {
-      const r = await panel.restore(name, true, types);
-      if (r.ok) {
-        setBanner(null);
-        setPending({
-          name,
-          files: r.files,
-          sample: r.sample || [],
-          preflight: r.preflight ?? [],
-          targetExists: r.targetExists,
-          merge: Boolean(r.merge),
-          types: r.merge ? r.types ?? [] : [],
-          willOverwrite: r.willOverwrite ?? [],
-        });
+    const rejectPreview = (message) => {
+      if (password !== undefined) {
+        setRestorePassword('');
+        setUnlockError(message);
       } else {
-        setBanner({ ok: false, text: r.summary || t('error') });
+        setBanner({ ok: false, text: message });
       }
+    };
+    try {
+      const r = await panel.restore(name, true, types, undefined, password);
+      if (!r.ok || !r.previewIdentity) return rejectPreview(r.ok ? t('error') : r.summary || t('error'));
+      setBanner(null);
+      closeRestore();
+      confirmedPassword.current = password;
+      setPending({
+        name,
+        files: r.files,
+        previewIdentity: r.previewIdentity,
+        preflight: r.preflight ?? [],
+        targetExists: r.targetExists,
+        merge: Boolean(r.merge),
+        types: r.merge ? r.types ?? [] : [],
+        willOverwrite: r.willOverwrite ?? [],
+      });
     } catch (err) {
-      setBanner({ ok: false, text: String(err && err.message ? err.message : err) });
+      rejectPreview(String(err && err.message ? err.message : err));
     } finally {
       setBusy('');
+    }
+  };
+
+  const requestRestore = (archive, types) => {
+    closeRestore();
+    if (archive.encrypted) {
+      setBanner(null);
+      setLockedRestore({ name: archive.name, types });
+    } else {
+      void previewRestore(archive.name, types);
     }
   };
 
   const confirmRestore = () => {
     const target = pending;
     const withDeps = syncDeps;
-    setPending(null);
+    const password = confirmedPassword.current;
+    closeRestore();
     setSyncDeps(false);
-    void run(`restore:${target.name}`, () => panel.restore(target.name, false, target.merge ? target.types : undefined, withDeps)).then(reload);
+    void run('restore:' + target.name, () => panel.restore(
+      target.name, false, target.merge ? target.types : undefined, withDeps, password, target.previewIdentity)).then(reload);
   };
 
-  // 确认弹窗打开时 Esc 取消；恢复执行中（busy）不响应，避免误关丢反馈。
   useEffect(() => {
-    if (pending === null) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape' && busy === '') setPending(null); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [pending, busy]);
+    if (pending === null && lockedRestore === null) return undefined;
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      // Do not let the legacy host close its entire Settings sheet first.
+      e.preventDefault();
+      e.stopPropagation();
+      if (busy === '') closeRestore();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [pending, lockedRestore, busy]);
 
   const downloadHref = (name) => (
     typeof window !== 'undefined' && window.location
@@ -601,7 +638,13 @@ export function BackupTab({ panel, t }) {
       }
       applySettings(data);
       setSettingsStatus('saved');
-      setSettingsMsg(prevDestination !== destInput.trim() ? t('settingsMovedHint') : '');
+      const moved = prevDestination !== (data.destination || '');
+      setSettingsMsg(moved ? t('settingsMovedHint') : '');
+      if (moved) {
+        setSnap(null);
+        setBanner(null);
+        reload();
+      }
       setTimeout(() => setSettingsStatus(''), 4000);
     } catch {
       setSettingsStatus('error');
@@ -631,7 +674,13 @@ export function BackupTab({ panel, t }) {
         setSettingsMsg(String(data.error));
         return;
       }
+      const moved = (settings.destination || '') !== (data.destination || '');
       applySettings(data);
+      if (moved) {
+        setSnap(null);
+        setBanner(null);
+        reload();
+      }
       setSettingsStatus('saved');
       setSettingsMsg('');
       setTimeout(() => setSettingsStatus(''), 2000);
@@ -667,20 +716,51 @@ export function BackupTab({ panel, t }) {
     ? undefined
     : (github.tokenSet ? 'ok' : 'warn');
 
+  const weekly = snap?.weeklySchedules || [];
+  const autoEnabled = (snap?.autoHours || 0) > 0 || weekly.length > 0;
+  const weekDays = t('autoWeekdays').split('|');
+  const autoLabel = (snap?.autoHours || 0) > 0
+    ? t('autoOnEvery').replace('{n}', String(snap.autoHours))
+    : weekly.length ? t('autoWeekly').replace('{days}', weekly.map(item => `${weekDays[item.day - 1]} ${item.time}`).join(' · '))
+      : t('autoOff');
   const latest = snap?.backups?.[0];
-  const lastBackupLabel = latest ? (stampOf(latest.name) ?? latest.name) : (snap?.lastAuto ?? t('none'));
+  const lastBackupLabel = latest ? (stampOf(latest.name) ?? latest.name) : t('none');
+  const receipt = snap?.receipts?.verification;
+  const restored = snap?.receipts?.restore;
+  const archiveState = !latest ? 'empty' : receipt?.state || 'unchecked';
+  const overviewTitle = {
+    empty: 'consoleEmpty', unchecked: 'consoleUnchecked', verified: 'consoleChecked',
+    failed: 'consoleFailed', stale: 'consoleStale',
+  }[archiveState];
+  const coverageBadge = (b) => {
+    const key = { incomplete: 'coverageIncomplete', unverified: 'coverageUnverified', unknown: 'coverageUnknown' }[b?.coverage];
+    return key && <span className="dsb-badge" data-tone="warn">{t(key)}</span>;
+  };
+  const coverageWarning = latest?.coverage === 'incomplete' || latest?.coverage === 'unverified';
+  const verificationLabel = {
+    verified: receipt?.encrypted ? 'consoleTraceEncrypted' : receipt?.source === 'auto' ? 'consoleTraceAuto' : 'consoleTraceVerified',
+    failed: ({ sidecar: 'consoleTraceSidecar', mismatch: 'consoleTraceMismatch', encryption: 'consoleTraceEncryptionFailed' })[receipt?.reason] || 'consoleTraceFailed',
+    stale: 'consoleTraceStale',
+  }[archiveState] || 'consoleRestoreNotRun';
+  const displayTime = (at) => new Date(at).toLocaleString();
+  const verifyLatest = () => {
+    if (latest) void run('verify-latest', () => panel.verify(latest.name)).then(reload);
+  };
+
 
   const backupRow = (b) => (
     <li className="dsb-item" key={b.name}>
       <span className="dsb-item-name" title={b.name}>{stampOf(b.name) ?? b.name}</span>
+      {coverageBadge(b)}
       {!!b.omittedRuntimeLogs?.length && <span className="dsb-badge" title={b.omittedRuntimeLogs.join("\n")}>{t('omittedRuntimeLogs')}</span>}
+      {b.encrypted && <span className="dsb-badge">{t('encryptedBackupBadge')}</span>}
       <span className="dsb-item-meta">{mb(b.size, t)}</span>
       <span className="dsb-item-actions">
         <a href={downloadHref(b.name)} download={b.name}>{t('download')}</a>
         <button type="button" className="dsb-btn-secondary" disabled={busy !== ''} onClick={() => verifyOne(b.name)}>
           {busy === `verify:${b.name}` ? t('busy') : t('verify')}
         </button>
-        <button type="button" className="dsb-btn-primary" disabled={busy !== ''} onClick={() => previewRestore(b.name)}>
+        <button type="button" className="dsb-btn-primary" disabled={busy !== ''} onClick={() => requestRestore(b)}>
           {busy === `restore:${b.name}` ? t('busy') : t('restore')}
         </button>
         {confirmDelete === b.name ? (
@@ -703,10 +783,11 @@ export function BackupTab({ panel, t }) {
     <li className="dsb-item" key={b.name}>
       <span className="dsb-item-name" title={b.name}>{stampOf(b.name) ?? b.name}</span>
       <span className="dsb-badge">{(b.types ?? []).join(', ') || '?'}</span>
+      {b.encrypted && <span className="dsb-badge">{t('encryptedBackupBadge')}</span>}
       <span className="dsb-item-meta">{mb(b.size, t)}</span>
       <span className="dsb-item-actions">
         <a href={downloadHref(b.name)} download={b.name}>{t('download')}</a>
-        <button type="button" className="dsb-btn-primary" disabled={busy !== ''} onClick={() => previewRestore(b.name, b.types ?? [])}>
+        <button type="button" className="dsb-btn-primary" disabled={busy !== ''} onClick={() => requestRestore(b, b.types ?? [])}>
           {busy === `restore:${b.name}` ? t('busy') : t('restoreTyped')}
         </button>
         {confirmDelete === b.name ? (
@@ -760,62 +841,83 @@ export function BackupTab({ panel, t }) {
 
           {tab === 'backup' ? (
             <>
-              {snap.backups.length === 0 ? (
-                <div className="dsb-card dsb-hero">
-                  <h3 className="dsb-heading"><span>{t('backupHeroTitle')}</span></h3>
-                  <p className="dsb-hint" style={{ fontSize: '13px', lineHeight: 1.7 }}>{t('backupHeroDesc')}</p>
-                  <div className="dsb-row" style={{ marginTop: '16px' }}>
-                    <button type="button" className="dsb-btn-primary dsb-btn-big" disabled={busy !== ''} onClick={backupNow}>
-                      {busy === 'backup' ? t('busy') : t('backupNow')}
-                    </button>
+              <section className="dsb-card dsb-hero dsb-overview" aria-labelledby="dsb-overview-title">
+                <header className="dsb-console-head" data-state={archiveState === 'verified' && coverageWarning ? 'unchecked' : archiveState}>
+                  <div className="dsb-console-kicker">
+                    <span>{t('consoleEyebrow')}</span>
+                    {about?.version && <span className="dsb-console-version">v{about.version}{about.dshVersion ? ` · DSH ${about.dshVersion}` : ''}</span>}
                   </div>
-                  <p className="dsb-hint">{t('backupHeroSafe')}</p>
-                  {encryptField}
-                  <div className="dsb-steps">
-                    <div className="dsb-step"><b>1 · {t('backupOnce')}</b><span>{t('backupOnceHint')}</span></div>
-                    <div className="dsb-step"><b>2 · {t('learnRestore')}</b><span>{t('learnRestoreHint')}</span></div>
-                    <div className="dsb-step"><b>3 · {t('enableAutoStep')}</b><span>{t('enableAutoStepHint')}</span></div>
-                  </div>
-                </div>
-              ) : (
-                <div className="dsb-card dsb-hero">
-                  <h3 className="dsb-heading">
-                    <span>{t('backupStatusTitle')}</span>
-                    <span className="dsb-badge" data-tone={snap.autoHours > 0 ? 'ok' : undefined}>
-                      {snap.autoHours > 0 ? t('autoOnEvery').replace('{n}', String(snap.autoHours)) : t('autoOff')}
-                    </span>
-                  </h3>
-                  <dl className="dsb-kv">
+                  <h3 id="dsb-overview-title" data-dsb-archive-state={archiveState} aria-live="polite">{t(archiveState === 'verified' && coverageWarning ? (latest.coverage === 'incomplete' ? 'coverageVerifiedIncomplete' : 'coverageVerifiedUnverified') : overviewTitle)}</h3>
+                  <p>{t(archiveState === 'failed' ? 'consoleFailedHint' : archiveState === 'stale' ? 'consoleStaleHint' : archiveState === 'verified' && receipt?.encrypted ? 'consoleEncryptedHint' : latest ? 'consoleCheckHint' : 'consoleEmptyHint')}</p>
+                  {coverageWarning && (
+                    <p className="dsb-warn" data-dsb-coverage={latest.coverage}>
+                      {latest.quarantinedCount > 0 ? t('coverageSkippedSessions').replace('{n}', String(latest.quarantinedCount))
+                        : t(latest.coverage === 'incomplete' ? 'coverageIncompleteHint' : 'coverageUnverifiedHint')}
+                    </p>
+                  )}
+                </header>
+                <dl className="dsb-overview-grid">
+                  <div>
                     <dt>{t('lastBackup')}</dt>
-                    <dd>{lastBackupLabel}{latest && typeof latest.size === 'number' ? ` · ${mb(latest.size, t)}` : ''}</dd>
+                    <dd data-dsb-latest={latest ? 'present' : 'empty'}>{lastBackupLabel}</dd>
+                    {latest && typeof latest.size === 'number' && <dd className="dsb-muted">{mb(latest.size, t)}</dd>}
+                    {!!latest?.omittedRuntimeLogs?.length && <dd><span className="dsb-badge" title={latest.omittedRuntimeLogs.join("\n")}>{t('omittedRuntimeLogs')}</span></dd>}
+                  </div>
+                  <div>
+                    <dt>{t('autoTitle')}</dt>
+                    <dd>{autoLabel}</dd>
+                  </div>
+                  <div className="dsb-overview-destination">
                     <dt>{t('destination')}</dt>
                     <dd className="dsb-mono">{snap.destination} <button type="button" className="dsb-btn-small-ghost" onClick={copyPath}>{t('copyPath')}</button></dd>
-                  </dl>
-                  <div className="dsb-row" style={{ marginTop: '16px' }}>
-                    <button type="button" className="dsb-btn-primary dsb-btn-big" disabled={busy !== ''} onClick={backupNow}>
-                      {busy === 'backup' ? t('busy') : t('backupNow')}
-                    </button>
-                    <button type="button" className="dsb-btn-secondary dsb-btn-big" disabled={busy !== ''} onClick={() => setTab('restore')}>
-                      {t('restoreLatest')}
-                    </button>
                   </div>
-                  {encryptField}
-                </div>
-              )}
+                </dl>
+                <ol className="dsb-console-flow">
+                  <li>
+                    <div className="dsb-flow-heading"><span aria-hidden="true">01</span><strong>{t('tabBackup')}</strong></div>
+                    <p>{t('consoleBackupStep')}</p>
+                    <button type="button" className="dsb-btn-primary" disabled={busy !== ''} onClick={backupNow}>
+                      {busy === 'backup' ? t('consoleBackingUp') : t('backupNow')}
+                    </button>
+                  </li>
+                  <li data-tone={archiveState}>
+                    <div className="dsb-flow-heading"><span aria-hidden="true">02</span><strong>{t('consoleReceipt')}</strong></div>
+                    <p data-dsb-verification-receipt aria-live="polite">{t(verificationLabel)}</p>
+                    {receipt && <time dateTime={receipt.at}>{displayTime(receipt.at)}</time>}
+                    <button type="button" className="dsb-btn-secondary" disabled={!latest || busy !== ''} onClick={verifyLatest}>
+                      {busy === 'verify-latest' ? t('busy') : t('consoleVerifyLatest')}
+                    </button>
+                  </li>
+                  <li>
+                    <div className="dsb-flow-heading"><span aria-hidden="true">03</span><strong>{t('consoleRestoreState')}</strong></div>
+                    <p data-dsb-restore-receipt>{t(!restored ? 'consoleRestoreNotRun' : restored.state === 'written' ? 'consoleRestoreWritten' : 'consoleRestoreFailed')}</p>
+                    {restored && <><time dateTime={restored.at}>{displayTime(restored.at)}</time>
+                      <small title={restored.name}>{restored.name}</small></>}
+                    {latest && <button type="button" className="dsb-btn-secondary" disabled={busy !== '' || archiveState === 'failed'} onClick={() => requestRestore(latest)}>
+                      {busy === 'restore:' + latest.name ? t('busy') : t('restoreLatest')}
+                    </button>}
+                  </li>
+                </ol>
+                {!latest && <p className="dsb-hint">{t('backupHeroSafe')}</p>}
+                {encryptField}
+              </section>
 
               <div className="dsb-card">
                 <h3 className="dsb-heading">
                   <span>{t('autoTitle')}</span>
-                  <span className="dsb-badge" data-tone={snap.autoHours > 0 ? 'ok' : undefined}>
-                    {snap.autoHours > 0 ? t('autoOnEvery').replace('{n}', String(snap.autoHours)) : t('autoOff')}
+                  <span className="dsb-badge" data-tone={autoEnabled ? 'ok' : undefined}>
+                    {autoLabel}
                   </span>
                 </h3>
-                {snap.autoHours > 0 ? (
+                {autoEnabled ? (
                   <div className="dsb-row">
-                    <span className="dsb-muted">{t('autoOnEvery').replace('{n}', String(snap.autoHours))}</span>
+                    {snap.autoKeepRecent != null && <span className="dsb-muted">
+                      {t('autoKeepsRecent').replace('{n}', String(snap.autoKeepRecent))}
+                    </span>}
                     <button type="button" className="dsb-btn-secondary" disabled={busy !== ''} onClick={() => setAuto(0)}>
                       {t('disable')}
                     </button>
+                    {weekly.length > 0 && <p className="dsb-hint">{t('autoWeeklyHint')}</p>}
                   </div>
                 ) : (
                   <>
@@ -895,7 +997,7 @@ export function BackupTab({ panel, t }) {
                     <dl className="dsb-kv">
                       <dt>{t('settingsDestLabel')}</dt>
                       <dd>
-                        <input type="text" className="dsb-input" value={destInput}
+                        <input type="text" className="dsb-input" value={destInput} aria-label={t('settingsDestLabel')}
                           onChange={(e) => onSettingsFieldChange('destination', e.target.value)}
                           placeholder="~/Desktop/DSH Backups" />
                       </dd>
@@ -1404,8 +1506,36 @@ export function BackupTab({ panel, t }) {
             </>
           ) : null}
 
+          {lockedRestore !== null && (
+            <div className="dsb-modal-backdrop" role="presentation" onClick={() => { if (!busy) closeRestore(); }}>
+              <form className="dsb-modal" role="dialog" aria-modal="true" aria-label={t('unlockRestoreTitle')}
+                onClick={(e) => e.stopPropagation()} onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!busy && restorePassword) {
+                    setUnlockError('');
+                    void previewRestore(lockedRestore.name, lockedRestore.types, restorePassword);
+                  }
+                }}>
+                <strong className="dsb-modal-title">{t('unlockRestoreTitle')}</strong>
+                <p className="dsb-modal-sub">{lockedRestore.name}</p>
+                <p className="dsb-hint">{t('unlockRestoreHint')}</p>
+                <label>{t('unlockRestorePassword')}
+                  <input autoFocus type="password" autoComplete="off" value={restorePassword}
+                    disabled={busy !== ''} onChange={e => setRestorePassword(e.target.value)} />
+                </label>
+                {unlockError && <p className="dsb-warn" role="alert">{unlockError}</p>}
+                <div className="dsb-row dsb-modal-actions">
+                  <button type="button" className="dsb-btn-secondary" disabled={busy !== ''} onClick={closeRestore}>{t('cancel')}</button>
+                  <button type="submit" className="dsb-btn-primary" disabled={!restorePassword || busy !== ''}>
+                    {busy ? t('busy') : t('unlockRestorePreview')}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
           {pending !== null ? (
-            <div className="dsb-modal-backdrop" role="presentation" onClick={() => { if (busy === '') setPending(null); }}>
+            <div className="dsb-modal-backdrop" role="presentation" onClick={() => { if (busy === '') closeRestore(); }}>
               <div className="dsb-modal" role="alertdialog" aria-modal="true" aria-label={t('restoreConfirmTitle')} onClick={(e) => e.stopPropagation()}>
                 <strong className="dsb-modal-title">{t('restoreConfirmTitle')}</strong>
                 <p className="dsb-modal-sub">{pending.name}{pending.merge && pending.types.length ? ` · ${pending.types.join(', ')}` : ''} · {t('restoreEntries').replace('{n}', String(pending.files))}</p>
@@ -1432,7 +1562,7 @@ export function BackupTab({ panel, t }) {
                 </label>
                 <p className="dsb-status">{syncDeps ? t('restartHintDeps') : t('restartHint')}</p>
                 <div className="dsb-row dsb-modal-actions">
-                  <button type="button" className="dsb-btn-secondary" disabled={busy !== ''} onClick={() => setPending(null)}>
+                  <button type="button" className="dsb-btn-secondary" disabled={busy !== ''} onClick={closeRestore}>
                     {t('cancel')}
                   </button>
                   <button type="button" className="dsb-btn-danger-solid" disabled={busy !== ''} onClick={confirmRestore}>
