@@ -80,15 +80,16 @@ await test('host decoders and CLI resolve from the selected npm or pnpm installa
       await fs.writeFile(`${dir}/package.json`, JSON.stringify({ name: dir === root ? '@deepseek-ai/dsh' : path.basename(dir), main: 'index.js', version: layout, bin: { dsh: 'bin.js' } }));
       await fs.writeFile(`${dir}/index.js`, '');
     }
+    await fs.writeFile(`${root}/bin.js`, '');
     if (layout === 'pnpm') {
       await fs.mkdir(`${root}/node_modules/@deepseek-ai`, { recursive: true });
       await fs.symlink(base, `${root}/node_modules/@deepseek-ai/dsh-base`, 'dir');
     }
     const resolved = hostInstallation(root);
     assert.equal(resolved.version, layout);
-    assert.equal(resolved.cli, `${root}/bin.js`);
-    assert.equal(resolved.session, `${modules}/dsh-session/index.js`);
-    assert.equal(resolved.catalog, `${modules}/dsh-session-format-catalog/index.js`);
+    assert.equal(resolved.cli, await fs.realpath(`${root}/bin.js`));
+    assert.equal(resolved.session, await fs.realpath(`${modules}/dsh-session/index.js`));
+    assert.equal(resolved.catalog, await fs.realpath(`${modules}/dsh-session-format-catalog/index.js`));
   }
 });
 
@@ -340,14 +341,26 @@ await test('plain ZIP and tar consistently redact nested, custom, and legacy ret
     await fs.mkdir(path.dirname(`${t.dsh}/${rel}`), { recursive: true });
     await fs.writeFile(`${t.dsh}/${rel}`, 'SYNTHETIC-SECRET');
   }
+  await fs.writeFile(`${t.dsh}/codes/A.txt`, 'public sibling');
   const b = await t.panel.backup();
   const e = await t.panel.exportConfig({});
   assert.equal(e.ok, true, e.summary);
   const names = await tarList(t.root, path.basename(b.path));
+  assert.ok(names.includes('.dsh/codes/A.txt'));
   for (const rel of secrets) {
     assert.equal(names.includes(`.dsh/${rel}`), false, rel);
     await assert.rejects(readZipEntry(e.path, rel), /没有条目/);
   }
+});
+
+await test('BSD tar refuses unsupported credential patterns before creating an archive', async () => {
+  const version = spawnSync('tar', ['--version'], { encoding: 'utf8' });
+  if (!/\b(?:bsdtar|libarchive)\b/i.test((version.stdout || '') + (version.stderr || ''))) return;
+  const t = await setup({ redact: ['codes/[[:alpha:]].txt'] });
+  await fs.mkdir(`${t.dsh}/codes`, { recursive: true });
+  await fs.writeFile(`${t.dsh}/codes/A.txt`, 'SYNTHETIC-SECRET');
+  await assert.rejects(t.panel.backup(), /不支持.*POSIX 字符类.*已停止备份/);
+  assert.equal((await fs.readdir(t.root)).some(name => name.endsWith('.tar.gz')), false);
 });
 
 await test('credential import rollback copies remain private and outside exported data', async () => {

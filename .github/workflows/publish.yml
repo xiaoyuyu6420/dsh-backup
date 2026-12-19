@@ -1,60 +1,130 @@
-name: Publish to npm
-
+name: Release npm + GitHub
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Exact package.json version on main, without v prefix'
+        required: true
+        type: string
 
+permissions:
+  contents: read
 concurrency:
   group: publish
   cancel-in-progress: false
 
 jobs:
-  publish:
+  intent:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Require main, matching version and reviewed notes
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          test "$VERSION" = "$(node -p 'require("./package.json").version')"
+          test -s "docs/releases/$VERSION.md"
+  verify:
+    needs: intent
+    uses: ./.github/workflows/verify.yml
 
+  stage:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      spec: ${{ steps.stage.outputs.spec }}
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
           registry-url: https://registry.npmjs.org
-
-      - name: Install pnpm
-        run: npm i -g pnpm@11.24.0
-
-      - name: Install dependencies
-        run: pnpm install
-
-      # 发版前全量冒烟：tag 未必落在绿 commit 上，别把没测过的代码发出去。
-      - name: Host smoke suite
-        run: node scripts/smoke.mjs
-
-      - name: Settings smoke suite
-        run: node scripts/smoke-settings.mjs
-
-      - name: Client smoke suite
-        run: node scripts/smoke-client.mjs
-
-      - name: Rebuild client bundle
-        run: |
-          node scripts/build-client.mjs
-          git diff --exit-code -- lib/client.js
-
-      - name: Legacy and current browser slot regressions
-        run: node --test scripts/client-slots.test.mjs
-
-      - name: Security and recovery regression suite
-        run: node scripts/regression-review.mjs
-
-      - name: Bounded Doctor and backup regressions
-        run: node scripts/regression-doctor.mjs
-
-      - name: Windows tar recovery unit tests
-        run: node --test scripts/backup-tar.test.mjs
-
-      - name: Publish to npm
-        run: npm publish --access public
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-release-package
+          path: .release
+      - name: Publish the tested bytes without replacing latest
+        id: stage
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          state="$(node scripts/release-guard.mjs preflight "$VERSION")"
+          if [ "$state" = missing ]; then
+            npm publish .release/plugin.tgz --access public --tag "candidate-$VERSION"
+          fi
+          for attempt in 1 2 3 4 5; do
+            if node scripts/release-guard.mjs published "$VERSION"; then
+              echo "spec=@xiaoyuyu6420/dsh-backup@$VERSION" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1
+
+  public-install:
+    needs: stage
+    uses: ./.github/workflows/web-compat.yml
+    with:
+      npm-spec: ${{ needs.stage.outputs.spec }}
+
+  release:
+    needs: public-install
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-release-package
+          path: .release
+      - name: Promote verified npm version and publish the matching GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          tag="v$VERSION"
+          set -euo pipefail
+          test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          state="$(node scripts/release-guard.mjs preflight "$VERSION")"
+          test "$state" = same
+          refs="$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}")"
+          if [ -n "$refs" ]; then
+            commit="$(printf '%s\n' "$refs" | awk 'END {print $1}')"
+            test "$commit" = "$GITHUB_SHA"
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name |
+            node scripts/release-guard.mjs github-latest "$VERSION"
+          # Do not treat API or permission failure as a missing release.
+          existing="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -r --arg tag "$tag" '.[] | select(.tag_name == $tag) | if .draft then "draft" elif .prerelease then "prerelease" else "stable" end')"
+          case "$existing" in
+            "") ;;
+            stable) test -n "$refs" ;;
+            *) echo "Refusing to publish over an existing draft or pre-release: $tag" >&2; exit 1 ;;
+          esac
+          npm dist-tag add "@xiaoyuyu6420/dsh-backup@$VERSION" latest
+          for attempt in 1 2 3 4 5; do
+            if node scripts/release-guard.mjs latest "$VERSION"; then break; fi
+            if [ "$attempt" -eq 5 ]; then exit 1; fi
+            sleep 8
+          done
+          if [ "$existing" = stable ]; then
+            gh release edit "$tag" --latest
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --latest \
+              --title "$tag" --notes-file "docs/releases/$VERSION.md"
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$tag"

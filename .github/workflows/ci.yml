@@ -1,72 +1,35 @@
 name: CI
-
 on:
   pull_request:
   push:
     branches: [main]
-
+  workflow_dispatch:
+permissions:
+  contents: read
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+  # Keep the protected branch's two existing check names during migration.
+  # Both gates fail closed unless the entire reusable verification succeeded.
   test:
+    needs: verify
+    if: ${{ always() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 2
     strategy:
       fail-fast: false
       matrix:
         include:
-          # engines 声称 >=20，就实测 >=20。pnpm 11 要求 Node 22+，
-          # Node 20 格用 pnpm 10 装依赖（两代都读 v9 lockfile，frozen install 同一份数据）。
-          # 显式锁定版本，不再 corepack prepare pnpm@latest 漂移。
           - node: 20
             pnpm: 10.33.0
           - node: 22
             pnpm: 11.24.0
+    name: test (${{ matrix.node }}, ${{ matrix.pnpm }})
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-
-      # npm i -g 而非 corepack：绕开 packageManager 字段，
-      # 否则 Node 20 格会被 corepack 拉去跑不兼容的 pnpm 11。
-      - name: Install pnpm
-        run: npm i -g pnpm@${{ matrix.pnpm }}
-
-      # 24h 供应链冷却期由 pnpm-workspace.yaml 的 minimumReleaseAge 显式生效，
-      # 不依赖 pnpm 版本默认值（10.x 默认关闭，11 才默认 1440）。
-      # 追新 rc 列车导致本 job 红时，等列车满 24h 即可（见 docs/compatibility.md SOP）。
-      - name: Install dependencies
-        run: pnpm install
-
-      - name: Rebuild client bundle and check it is in sync
-        run: |
-          node scripts/build-client.mjs
-          git diff --exit-code lib/client.js || {
-            echo "::error::lib/client.js 与 src/ 不同步——请运行 node scripts/build-client.mjs 并提交产物";
-            exit 1;
-          }
-
-      - name: Host smoke suite
-        run: node scripts/smoke.mjs
-
-      - name: Settings smoke suite
-        run: node scripts/smoke-settings.mjs
-
-      - name: Client smoke suite
-        run: node scripts/smoke-client.mjs
-
-      - name: Legacy and current browser slot regressions
-        run: node --test scripts/client-slots.test.mjs
-
-      - name: Security and recovery regression suite
-        run: node scripts/regression-review.mjs
-
-      - name: Bounded Doctor and backup regressions
-        run: node scripts/regression-doctor.mjs
-
-      - name: Windows tar recovery unit tests
-        run: node --test scripts/backup-tar.test.mjs
+      - name: Require all package, native and browser verification
+        env:
+          VERIFY_RESULT: ${{ needs.verify.result }}
+        run: test "$VERIFY_RESULT" = "success"

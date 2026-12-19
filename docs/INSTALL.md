@@ -10,8 +10,7 @@
 DSH Desktop：**设置 → 插件 → 添加插件**，输入：
 
 - npm 包名：`@xiaoyuyu6420/dsh-backup`
-- 或 GitHub 地址：`https://github.com/xiaoyuyu6420/dsh-backup`
-- 或本地 tarball 绝对路径（例如 `/path/to/xiaoyuyu6420-dsh-backup-0.14.0.tgz`）
+- 或本地 tarball 绝对路径（例如 `/path/to/xiaoyuyu6420-dsh-backup-<版本>.tgz`）
 
 > 桌面端的 profile 归**应用的插件管理器**所有；应用运行期间不要用命令行改它。Web profile 用下面的命令。
 
@@ -21,8 +20,6 @@ DSH Desktop：**设置 → 插件 → 添加插件**，输入：
 # 从 npm
 dsh plugin --profile web add @xiaoyuyu6420/dsh-backup
 
-# 或从 GitHub（跟随 main）
-dsh plugin --profile web add github:xiaoyuyu6420/dsh-backup
 ```
 
 装完重启 `dsh web` 生效。
@@ -30,20 +27,20 @@ dsh plugin --profile web add github:xiaoyuyu6420/dsh-backup
 ### 方式 C：离线 / 单文件（换机、内网）
 
 ```sh
-dsh plugin --profile web add /path/to/xiaoyuyu6420-dsh-backup-0.14.0.tgz
+dsh plugin --profile web add "/path/to/release.tgz"
 ```
 
 tarball 可离线拷贝；`lib/`、`rescue/`、`cordis.patch.yml` 全在包内，不需要在目标机器上构建。
 
-> 安装时可能刷出 `✕ missing peer @deepseek-ai/...` 警告，属预期：这些 peer 由宿主在运行时提供。只要以 `Done` 结尾即安装成功。
+> 不要只看安装末尾的 `Done`。重启后打开插件详情页，核对「关于」中的插件版本；再用一份测试备份确认「备份」和「恢复」入口能用。宿主明确提示不兼容时，先核对 [兼容性](compatibility.md)，不要跳过版本检查。
 
 ## 2. 装完先做这 5 步
 
 1. 重启 DSH（Web 重启 `dsh web`；桌面端按提示重启或热加载）。
-2. **插件 → `@xiaoyuyu6420/dsh-backup` 详情页**（旧版也可从设置 → 插件 → 备份进入）：能看到三个 Tab（备份 / 恢复 / 设置）。
+2. **插件 → `@xiaoyuyu6420/dsh-backup` 详情页**（旧版从设置 → 内置插件 → 备份进入）：能看到三个 Tab（备份 / 恢复 / 设置）。
 3. 点「立即备份」，确认回执与文件落点（默认 `~/Desktop/DSH Backups/`）。
 4. 打开备份目录：应能看到归档、`.sha256`、`点我恢复`、`使用说明.txt`。
-5. 点一次「恢复…」但只做**预览**（不点确认），确认能列出覆盖范围。
+5. 新备份会自动校验。需要即时复查时可点「重新校验」。SHA-256 一致只说明归档没变；若要确认会话能打开，在隔离环境恢复、重启后打开一条会话。只想看看会覆盖什么，点「恢复」后停在预览，不确认。
 
 ## 3. 配置
 

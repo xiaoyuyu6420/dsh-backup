@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 204" width="920" height="204" role="img" aria-label="dsh-backup">
+  <defs>
+    <linearGradient id="back" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#101925"/><stop offset="1" stop-color="#183039"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M0 24V0H24" fill="none" stroke="#9ec3c1" stroke-opacity=".12"/>
+    </pattern>
+  </defs>
+  <rect width="920" height="204" rx="20" fill="url(#back)"/>
+  <path fill="url(#grid)" d="M534 0h366a20 20 0 0 1 20 20v164a20 20 0 0 1-20 20H534z"/>
+  <g transform="translate(42 37)">
+    <path d="M0 4h18M0 11h10" stroke="#79e2b4" stroke-width="2"/>
+    <text x="30" y="13" fill="#92b7b4" font-family="monospace" font-size="13" letter-spacing="2">DEEPSEEK HARNESS</text>
+    <text x="-3" y="83" fill="#f2f6f7" font-family="system-ui,sans-serif" font-size="57" font-weight="680" letter-spacing="-2">dsh-backup</text>
+    <path d="M0 118h334" stroke="#395258"/>
+    <text y="137" fill="#92b7b4" font-family="monospace" font-size="12" letter-spacing="3">BACK UP · VERIFY · RESTORE</text>
+  </g>
+  <g transform="translate(588 40)" fill="none" stroke-width="1.8">
+    <path d="M10 44h196m-196 35h196m-130 42h101" stroke="#537770"/>
+    <rect x="43" y="19" width="157" height="89" rx="10" fill="#14242b" stroke="#476763"/>
+    <path d="M55 19V9a7 7 0 0 1 7-7h120l17 17" fill="#203b3d" stroke="#5c7e74"/>
+    <rect x="40" y="33" width="164" height="80" rx="12" fill="#14252e" stroke="#79e2b4"/>
+    <path d="M61 56h70m-70 15h37m-37 21h57" stroke="#729996" stroke-linecap="round"/>
+    <circle cx="181" cy="94" r="25" fill="#173833" stroke="#79e2b4"/>
+    <path d="m171 94 7 7 14-15" stroke="#a5f4cc" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="10" cy="44" r="3" fill="#79e2b4"/><circle cx="206" cy="79" r="3" fill="#79e2b4"/>
+  </g>
+</svg>

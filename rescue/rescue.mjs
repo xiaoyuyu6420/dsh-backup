@@ -14,7 +14,7 @@
  *   node rescue.mjs                       # 启动救援网页（本机回环，推荐）
  *   node rescue.mjs list                  # 列出备份
  *   node rescue.mjs verify [前缀|all]     # 校验完整性（缺省最新一份）
- *   node rescue.mjs restore <前缀|latest> # 恢复预览；加 --yes 执行
+ *   node rescue.mjs restore <前缀|latest> # 恢复预览；用完整归档名加 --yes 执行
  *   node rescue.mjs doctor                # 会话日志体检
  *   node rescue.mjs doctor --repair [前缀] # 从备份定点修复损坏的会话日志
  *   node rescue.mjs --root <目录> …       # 指定备份目录（缺省脚本所在目录）
@@ -24,7 +24,7 @@
  * 老归档（无边车 v0.6.x）静默降级，与插件一致。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash, randomInt } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -143,7 +143,7 @@ async function verifyOne(root, name) {
   } catch { /* 边车缺失 */ }
   if (!/^[0-9a-f]{64}$/.test(expected)) return { name, ok: false, note: '缺少或无效的配套校验文件（.sha256）——无法确认这份备份是否完好' };
   const actual = await sha256File(`${root}/${name}`);
-  return { name, ok: actual === expected, note: actual === expected ? '完整' : '校验和不匹配（归档或校验文件之一可能损坏）' };
+  return { name, ok: actual === expected, digest: actual, note: actual === expected ? '完整' : '校验和不匹配（归档或校验文件之一可能损坏）' };
 }
 
 async function pickArchive(root, selector) {
@@ -407,7 +407,9 @@ function validateSessionLines(lines) {
   if (typeof header.createdAt !== 'number' || !Number.isSafeInteger(header.createdAt) || header.createdAt < 0 || Object.is(header.createdAt, -0)) return `首行 createdAt 非法（须非负安全整数，实际 ${snippet(String(header.createdAt))}）`;
   if (typeof header.delegationDepth !== 'number' || !Number.isSafeInteger(header.delegationDepth) || header.delegationDepth < 0 || Object.is(header.delegationDepth, -0)) return `首行 delegationDepth 非法（须非负安全整数，实际 ${snippet(String(header.delegationDepth))}）`;
   if (header.seedLength !== undefined && (typeof header.seedLength !== 'number' || !Number.isSafeInteger(header.seedLength) || header.seedLength < 0 || Object.is(header.seedLength, -0))) return '首行 seedLength 非法（须 undefined 或非负安全整数）';
-  if (header.origin !== undefined && header.origin !== 'subagent') return '首行 origin 非法（须 undefined 或 "subagent"）';
+  // #151: v4 gained rewind without a version bump. A downgrade is not corruption.
+  const validOrigins = header.version >= 4 ? ['subagent', 'side', 'rewind'] : ['subagent'];
+  if (header.origin !== undefined && !validOrigins.includes(header.origin)) return `首行 origin 非法（须 undefined 或 ${validOrigins.join(' / ')}）`;
   if (header.agentPreset !== undefined && typeof header.agentPreset !== 'string') return '首行 agentPreset 非法（须 undefined 或 string）';
   if (Object.hasOwn(header, 'sandboxMode') || Object.hasOwn(header, 'approvalPolicy')) return '首行含退役字段 sandboxMode/approvalPolicy——宿主读端拒绝';
   let nextSeq = 0;
@@ -568,15 +570,33 @@ async function doctorRepair(root, dshHome, selector) {
 
 // ---------- 恢复（与插件 restoreArchive 同语义：快照/挪旁/回滚/vault） ----------
 
-async function restoreArchive(root, selector, apply) {
+async function restoreArchive(root, selector, apply, expectedIdentity) {
   const dshHome = resolveDshHome();
   const picked = await pickArchive(root, selector);
   const v = await verifyOne(root, picked.name);
   if (!v.ok) throw new Error(`校验未通过（${v.note}），恢复已中止`);
   const base = dshHome.split('/').pop();
   const parent = dshHome.slice(0, -(base.length + 1)) || '/';
-  const entries = safeEntries(run(['tar', '-tvzf', picked.name], root), base);
   const { meta, redactedFiles } = await readArchiveMeta(root, picked.name);
+  const encryptedSidecar = await fs.lstat(`${root}/${picked.name}.encrypted.json`).catch((err) => {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  });
+  if (meta?.encrypted || encryptedSidecar) {
+    throw new Error('离线救援台不能解密这份备份；请保留归档和同名配套文件，在可启动的 DSH 中通过插件面板恢复。');
+  }
+  const target = await fs.lstat(dshHome).catch((err) => {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  });
+  const targetExists = target !== null;
+  const identity = createHash('sha256').update(JSON.stringify([
+    root, picked.name, v.digest, meta, redactedFiles, dshHome, target ? [target.dev, target.ino] : null,
+  ])).digest('hex');
+  if (expectedIdentity !== undefined && expectedIdentity !== identity) {
+    throw new Error('归档、配套文件或恢复目标已变化，请重新预览。');
+  }
+  const entries = safeEntries(run(['tar', '-tvzf', picked.name], root), base);
   // 分类型归档是子集，整包恢复会挪旁 ~/.dsh 后只解压子集 → 丢失未包含的类型
   // 数据。灾时请用全量归档（dsh-）整包恢复；分类型恢复走 dsh 的 --types。
   if (meta && Array.isArray(meta.types) && meta.types.length) {
@@ -597,7 +617,7 @@ async function restoreArchive(root, selector, apply) {
     .map((n) => n.slice(`${base}/profiles/`.length).split('/')[0]))];
 
   if (!apply) {
-    return { dryRun: true, archive: picked.name, files: entries.length, sample: entries.slice(0, 12), preflight, profileDirs };
+    return { dryRun: true, archive: picked.name, files: entries.length, sample: entries.slice(0, 12), preflight, profileDirs, targetExists, identity };
   }
 
   // Keep this standalone rescue script dependency-free. A nested backup root
@@ -612,13 +632,6 @@ async function restoreArchive(root, selector, apply) {
   }
 
   // 现有数据：快照 + 挪旁；缺失（新机/全失）则直接解压
-  let targetExists = true;
-  try {
-    await fs.stat(dshHome);
-  } catch (err) {
-    if (err && err.code === 'ENOENT') targetExists = false;
-    else throw err;
-  }
   let snapshotName = null;
   if (targetExists) {
     snapshotName = `dsh-pre-restore-${stampNow()}.tar.gz`;
@@ -764,7 +777,7 @@ async function restore(i) {
   log(pre);
   if (!pre.ok) return;
   document.getElementById('confirmText').textContent = pre.summary + '\\n\\n确认用这份归档整体替换 ' + (pre.targetExists === false ? '（目标不存在，直接写入）' : '当前 .dsh？');
-  document.getElementById('confirmGo').onclick = async () => { dlg.close(true); log(await api('restore', { selector: name, confirm: true })); renderList(); };
+  document.getElementById('confirmGo').onclick = async () => { dlg.close(true); log(await api('restore', { selector: pre.archive, confirm: true, token: pre.token })); renderList(); };
   dlg.showModal();
 }
 async function doctor(repair) {
@@ -786,6 +799,9 @@ function openBrowser(url) {
 }
 
 function serve(root, port, autoOpen) {
+  const previews = new Map();
+  let restoring = false;
+  const ttl = 5 * 60_000;
   const server = http.createServer(async (req, res) => {
     const send = (status, data, type = 'application/json') => {
       res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
@@ -816,11 +832,29 @@ function serve(root, port, autoOpen) {
       }
       if (op === 'restore') {
         if (body.dryRun) {
-          const r = await restoreArchive(root, body.selector || 'latest', false);
-          return send(200, { ok: true, ...r, summary: r.summary ?? `📦 恢复预览：${r.files} 项\n${(r.preflight || []).join('\n')}` });
+          if (restoring) return send(409, { ok: false, error: '恢复正在进行，请稍后重新预览' });
+          const { identity, ...r } = await restoreArchive(root, body.selector || 'latest', false);
+          const token = randomUUID();
+          if (previews.size >= 32) previews.delete(previews.keys().next().value);
+          previews.set(token, { name: r.archive, identity, expires: Date.now() + ttl });
+          return send(200, { ok: true, ...r, token, summary: r.summary ?? `📦 恢复预览：${r.files} 项\n${(r.preflight || []).join('\n')}` });
         }
         if (body.confirm !== true) return send(400, { ok: false, error: 'confirm-required' });
-        return send(200, await restoreArchive(root, body.selector || 'latest', true).then((r) => ({ ok: true, ...r })));
+        if (restoring) return send(409, { ok: false, error: '恢复正在进行，请稍后重新预览' });
+        const permitted = previews.get(body.token);
+        previews.delete(body.token);
+        if (!permitted || body.selector !== permitted.name || permitted.expires <= Date.now()) {
+          return send(409, { ok: false, error: '请重新预览这份备份，然后再确认恢复。' });
+        }
+        previews.clear();
+        restoring = true;
+        try {
+          const result = await restoreArchive(root, permitted.name, true, permitted.identity);
+          return send(200, { ok: true, ...result });
+        } finally {
+          restoring = false;
+          previews.clear();
+        }
       }
       if (op === 'doctor') {
         if (body.repair) {
@@ -1044,7 +1078,7 @@ const HELP = `dsh-rescue —— dsh-backup 的进程外救援通道（零依赖�
   node rescue.mjs                       启动救援网页（本机回环）
   node rescue.mjs list                  列出备份
   node rescue.mjs verify [前缀|all]     校验完整性（缺省最新一份）
-  node rescue.mjs restore <前缀|latest> 恢复预览；确认无误后加 --yes 执行
+  node rescue.mjs restore <前缀|latest> 恢复预览；用完整归档名加 --yes 执行
   node rescue.mjs doctor                会话日志体检
   node rescue.mjs doctor --repair [前缀] 从备份定点修复损坏的会话日志
   node rescue.mjs reinstall [--package <名>] [--code <6位>]  重装全局 CLI（确认码门禁）
@@ -1090,9 +1124,13 @@ async function main() {
   }
   if (cmd === 'restore') {
     const apply = argv.includes('--yes');
+    if (apply) {
+      const exact = (await listBackups(root)).some((backup) => backup.name === pos[1]);
+      if (!exact) throw new Error('请先预览，再用完整归档文件名执行恢复；不能确认 latest 或前缀。');
+    }
     const r = await restoreArchive(root, pos[1] || 'latest', apply);
     console.log(r.summary ?? `📦 恢复预览（未写入）\n  归档: ${r.archive}\n  条目: ${r.files} 项\n${(r.preflight || []).join('\n')}\n${(r.sample || []).map((s) => `    ${s}`).join('\n')}`);
-    if (!apply) console.log(`\n确认无误后执行: node rescue.mjs restore ${pos[1] || 'latest'} --yes`);
+    if (!apply) console.log(`\n确认无误后执行: node rescue.mjs restore ${JSON.stringify(r.archive)} --yes`);
     return;
   }
   if (cmd === 'doctor') {

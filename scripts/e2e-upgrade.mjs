@@ -3,7 +3,7 @@
  * 原地升级 e2e：模拟老用户从 npm 上的旧正式版（UPGRADE_OLD_SPEC）更新到本地打包的新版 tarball（UPGRADE_TARBALL），
  * 新旧期望版本分别从 spec 与 tarball 动态推导。
  *
- * 用法：UPGRADE_TARBALL=/path/to/xiaoyuyu6420-dsh-backup-0.11.1.tgz node scripts/e2e-upgrade.mjs
+ * 用法：npm run pack:release && npm run test:upgrade
  * 前提：PATH 里有 `dsh` CLI。可用 PHASE1_DSH/PHASE2_DSH 指定两个不同列车的
  * dsh 可执行文件，模拟「宿主先升级（旧插件挂掉）→ 再更新插件脱困」的跨列车救援。
  *
@@ -29,8 +29,8 @@ const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.E2E_PORT || 13141);
 const BASE = `http://127.0.0.1:${PORT}`;
 const BOOT_TIMEOUT_MS = 90_000;
-const OLD_SPEC = process.env.UPGRADE_OLD_SPEC || '@xiaoyuyu6420/dsh-backup@0.11.0';
-const NEW_TARBALL = process.env.UPGRADE_TARBALL || '/tmp/dsh-pack-0111/xiaoyuyu6420-dsh-backup-0.11.1.tgz';
+const OLD_SPEC = process.env.UPGRADE_OLD_SPEC || '@xiaoyuyu6420/dsh-backup@0.14.8';
+const NEW_TARBALL = path.resolve(process.env.UPGRADE_TARBALL || '.release/plugin.tgz');
 // 新版期望版本从 NEW_TARBALL 内 package.json 读取（与旧版断言同思路：不写死，换版本对不改脚本）
 const NEW_VERSION = (() => {
   const r = spawnSync('tar', ['-xOf', NEW_TARBALL, 'package/package.json'], { encoding: 'utf8' });
@@ -64,6 +64,11 @@ function run(cmd, args, opts = {}) {
 
 let bootProc = null;
 let home = null;
+let sandbox = null;
+function isolatedEnv() {
+  return { ...process.env, DSH_HOME: home, HOME: sandbox, USERPROFILE: sandbox,
+    XDG_CACHE_HOME: path.join(sandbox, "cache"), XDG_DATA_HOME: path.join(sandbox, "data") };
+}
 let bootLogPath = null;
 let bootLogStream = null;
 
@@ -72,7 +77,7 @@ function startBoot(dshBin) {
   bootLogStream = fs.createWriteStream(bootLogPath);
   bootProc = spawn(dshBin, ['web', '--no-open'], {
     cwd: home,
-    env: { ...process.env, DSH_HOME: home, HOME: home, USERPROFILE: home },
+    env: isolatedEnv(),
     detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -185,12 +190,13 @@ async function main() {
   const ver2 = run(PHASE2_DSH, ['--version']).trim();
   console.log(`[e2e-upgrade] 阶段一宿主: ${ver1}；阶段二宿主: ${ver2}${ver1 === ver2 ? '' : '（跨列车救援场景）'}`);
 
-  home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-upg-'));
+  sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-upg-'));
+  home = path.join(sandbox, '.dsh');
   console.log(`[e2e-upgrade] 隔离 home=${home}`);
 
   // ---------- 阶段一：安装 npm 上的旧正式版 ----------
   console.log(`\n[阶段一] 老用户世界：npm 安装 ${OLD_SPEC}`);
-  run('dsh', ['plugin', '--profile', 'web', 'add', OLD_SPEC], { env: { ...process.env, DSH_HOME: home }, cwd: path.dirname(home) });
+  run(PHASE1_DSH, ['plugin', '--profile', 'web', 'add', OLD_SPEC], { env: isolatedEnv(), cwd: path.dirname(home) });
   let inst = installedPluginJson();
   if (SKIP_OLD_VERSION_ASSERT) {
     console.log(`  ℹ️ 旧版用 latest，跳过版本断言（实际 ${inst?.json?.version}）`);
@@ -219,7 +225,7 @@ async function main() {
   await req(`${BASE}/dsh-backup/settings`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ revision: cur0.revision, keep: 5, destination: path.join(home, 'bkdest') }),
+    body: JSON.stringify({ revision: cur0.revision, keep: 5, destination: path.join(sandbox, 'backups') }),
   }).then((r) => r.json());
   const saved1 = await req(`${BASE}/dsh-backup/settings`).then((r) => r.json());
   check('旧版保存自定义设置 keep=5', saved1?.settings?.keep === 5 || saved1?.keep === 5, JSON.stringify(saved1).slice(0, 160));
@@ -246,12 +252,12 @@ async function main() {
   console.log(`\n[阶段二] 更新：tarball 安装 ${NEW_VERSION}`);
   let updatedVia = 'add';
   try {
-    run('dsh', ['plugin', '--profile', 'web', 'add', NEW_TARBALL], { env: { ...process.env, DSH_HOME: home }, cwd: path.dirname(home) });
+    run(PHASE2_DSH, ['plugin', '--profile', 'web', 'add', NEW_TARBALL], { env: isolatedEnv(), cwd: path.dirname(home) });
   } catch (e) {
     // 某些列车 add 已装包会拒绝 → remove+add 兜底（对用户数据等价：只动插件树）
     updatedVia = 'remove+add';
-    run('dsh', ['plugin', '--profile', 'web', 'remove', '@xiaoyuyu6420/dsh-backup'], { env: { ...process.env, DSH_HOME: home }, cwd: path.dirname(home) });
-    run('dsh', ['plugin', '--profile', 'web', 'add', NEW_TARBALL], { env: { ...process.env, DSH_HOME: home }, cwd: path.dirname(home) });
+    run(PHASE2_DSH, ['plugin', '--profile', 'web', 'remove', '@xiaoyuyu6420/dsh-backup'], { env: isolatedEnv(), cwd: path.dirname(home) });
+    run(PHASE2_DSH, ['plugin', '--profile', 'web', 'add', NEW_TARBALL], { env: isolatedEnv(), cwd: path.dirname(home) });
   }
   inst = installedPluginJson();
   check(`更新后安装目录版本 = ${NEW_VERSION}${updatedVia === 'remove+add' ? '（remove+add 路径）' : ''}`, inst?.json?.version === NEW_VERSION, `实际: ${inst?.json?.version ?? '未找到'}`);
@@ -296,11 +302,11 @@ async function main() {
 main().catch((err) => {
   console.error(`[e2e-upgrade] 致命错误: ${err.message}`);
   dumpBootLog('致命错误');
-  process.exit(1);
+  process.exitCode = 1;
 }).finally(async () => {
   await stopBoot();
   bootLogStream?.end();
-  if (home && process.env.E2E_KEEP_HOME !== '1') {
-    try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* 清理失败不掩盖结果 */ }
+  if (sandbox && process.env.E2E_KEEP_HOME !== '1') {
+    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* 清理失败不掩盖结果 */ }
   }
 });

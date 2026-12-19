@@ -46,13 +46,15 @@ async function hostFormatModules() {
   if (hostModulesCache !== undefined) return hostModulesCache;
   const catalog = await import(pathToFileURL(host.catalog).href);
   const session = await import(pathToFileURL(host.session).href);
-  hostModulesCache = { catalog, session };
+  // Newer hosts moved folding into session-store. Resolve lazily for older hosts.
+  const foldSurface = session.foldSurface ?? (await import(pathToFileURL(host.resolveSessionStore()).href)).foldSurface;
+  hostModulesCache = { catalog, session, foldSurface };
   return hostModulesCache;
 }
 
 /** 严格解码(宿主 recovery:'strict')+ 表面投影,返回 { events, roles, header }。 */
 async function decodeWithHost(filePath) {
-  const { catalog, session } = await hostFormatModules();
+  const { catalog, session, foldSurface } = await hostFormatModules();
   const raw = fs.readFileSync(filePath);
   const magic = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
   const cuts = [];
@@ -62,7 +64,7 @@ async function decodeWithHost(filePath) {
   const restore = catalog.sessionFormatCatalog.createRestore(JSON.parse(lines[0]), { recovery: 'strict', validation: 'transformed' });
   for (const line of lines.slice(1)) restore.decodeRow(JSON.parse(line));
   const artifact = restore.finish();
-  const surface = session.foldSurface(artifact.events);
+  const surface = foldSurface(artifact.events);
   const bySeq = new Map(artifact.events.map((event) => [event.seq, event]));
   const roles = surface.nodes
     .map((seq) => session.deriveEventMessage(bySeq.get(seq), surface.projectedMessages)?.role)
@@ -103,6 +105,7 @@ function run(cmd, args, opts = {}) {
 let bootProc = null;
 let home = null;
 let packDir = null;
+let userDir = null;
 let bootLogPath = null;
 let bootLogStream = null;
 
@@ -196,13 +199,22 @@ async function main() {
   // `active Service "backupPanel" is unavailable`（宿主 link 路径的差异，npm/tarball 正常）。
   // tarball 安装 = 真实用户路径，且顺带验证发布物内容。
   run(process.execPath, [host.cli, '--version']);
+  userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-e2e-user-'));
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-e2e-'));
-  packDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-e2e-pack-'));
-  console.log(`[e2e-host] 打包 tarball...`);
-  run('pnpm', ['pack', '--pack-destination', packDir], { cwd: repoRoot });
-  const tarball = fs.readdirSync(packDir).find((f) => f.endsWith('.tgz'));
-  if (!tarball) throw new Error('pnpm pack 未产出 tarball');
-  run(process.execPath, [host.cli, 'plugin', '--profile', 'web', 'add', path.join(packDir, tarball)], { env: { ...process.env, DSH_HOME: home }, cwd: path.dirname(home) });
+  let spec = process.env.DSH_E2E_PLUGIN_SPEC;
+  if (!spec) {
+    packDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-e2e-pack-'));
+    run('npm', ['pack', '--pack-destination', packDir], { cwd: repoRoot });
+    const tarball = fs.readdirSync(packDir).find((f) => f.endsWith('.tgz'));
+    if (!tarball) throw new Error('npm pack 未产出 tarball');
+    spec = path.join(packDir, tarball);
+  }
+  run(process.execPath, [host.cli, 'plugin', '--profile', 'web', 'add', spec], {
+    env: { ...process.env, DSH_HOME: home, HOME: userDir, USERPROFILE: userDir,
+      XDG_CACHE_HOME: path.join(userDir, '.cache'),
+      XDG_DATA_HOME: path.join(userDir, '.data') },
+    cwd: path.dirname(home),
+  });
 
   const patchFile = path.join(home, 'profiles', 'web', 'cordis.patch.yml');
   fs.writeFileSync(patchFile, [
@@ -349,6 +361,21 @@ async function main() {
       fs.mkdirSync(path.join(sessRoot, dirName), { recursive: true });
       fs.writeFileSync(path.join(sessRoot, dirName, 'session.jsonl.zstd'), healthy);
     }
+    // #151: same v4 container, different allowed origins. Check with the actual host codec.
+    const origins = new Map();
+    for (const origin of ['side', 'rewind']) {
+      const dir = path.join(sessRoot, 'origin-' + origin);
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, 'session.v4.jsonl.zstd');
+      const bytes = zstdCompressSync(JSON.stringify({ type: 'session', version: 4, id: 'origin-' + origin,
+        createdAt: 1724544000000, delegationDepth: 0, isSeeded: false, parentSession: 'source', origin }) + '\n');
+      fs.writeFileSync(file, bytes);
+      origins.set(file, bytes);
+      if (host.version.startsWith('0.3.0-rc.') || (origin === 'side' && host.version === '0.2.3-alpha.4')) {
+        const { header } = await decodeWithHost(file);
+        check('宿主严格解码 ' + origin, header.origin === origin && header.parentSession === 'source');
+      }
+    }
     const bk = await rpc('backup');
     check('RPC backup 成功', bk?.ok === true, JSON.stringify(bk).slice(0, 160));
     if (bk?.ok) {
@@ -398,6 +425,7 @@ async function main() {
       `${JSON.stringify(repair).slice(0, 160)} bytes=${repairedBytesOk}`,
     );
 
+    check('定点修复保留 side / rewind 原始字节', [...origins].every(([file, bytes]) => fs.readFileSync(file).equals(bytes)));
     const rescan = await rpc('doctorScan');
     check('修复后复扫全绿', rescan?.ok === true && rescan?.corruptCount === 0, JSON.stringify(rescan).slice(0, 160));
 
@@ -429,6 +457,7 @@ async function main() {
       [migHdr(4, 's-v4'), migEv(0, 'user/message', { id: 'm0', role: 'user', content: [], source: { kind: 'runtime-context' } })].join('\n') + '\n',
     );
     const mig = await rpc('migrateCheck');
+    check('rewind 降级风险仅提示', mig?.sessions?.some((s) => s.rel.includes('origin-rewind') && s.verdict === 'ok' && s.warnings?.some((w) => w.rule === 'rewind-downgrade')));
     check(
       'RPC migrateCheck 认出新代（v4）日志且不判 fail（#117）',
       mig?.sessions?.some((s) => s.rel.includes('mig-v4') && s.verdict !== 'fail' && s.version === 4) && mig?.scanned >= 4,
@@ -781,4 +810,5 @@ try {
   await stopBoot();
   if (home) fs.rmSync(home, { recursive: true, force: true });
   if (packDir) fs.rmSync(packDir, { recursive: true, force: true });
+  if (userDir) fs.rmSync(userDir, { recursive: true, force: true });
 }
