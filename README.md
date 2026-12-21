@@ -37,7 +37,7 @@ dsh plugin --profile web add @xiaoyuyu6420/dsh-backup
 
 ## 按问题找教程
 
-[DSH 升级前怎么备份](docs/guides/backup-before-upgrade.md) · [DSH 换机怎么迁移](docs/guides/move-dsh-to-new-computer.md) · [DSH 打不开怎么恢复](docs/guides/restore-dsh-when-it-wont-start.md)
+[DSH 升级前怎么备份](https://xiaoyuyu6420.github.io/dsh-backup/backup-before-upgrade/) · [DSH 换机怎么迁移](https://xiaoyuyu6420.github.io/dsh-backup/move-dsh-to-new-computer/) · [DSH 打不开怎么恢复](https://xiaoyuyu6420.github.io/dsh-backup/restore-dsh-when-it-wont-start/)
 
 ## 中文界面
 

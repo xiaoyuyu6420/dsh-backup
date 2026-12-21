@@ -33,7 +33,6 @@
     "docs/compatibility.md",
     "docs/troubleshooting.zh.md",
     "docs/releases",
-    "docs/guides/*.md",
     "docs/assets/backup-header.svg",
     "docs/assets/backup-overview-zh.png",
     "LICENSE"

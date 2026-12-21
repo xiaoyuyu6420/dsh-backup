@@ -34,7 +34,7 @@ To back up every 12 hours, run **/backup auto 12**.
 
 ## Step-by-step guides (Chinese)
 
-[Back up before updating DSH](docs/guides/backup-before-upgrade.md) · [Move DSH to a new computer](docs/guides/move-dsh-to-new-computer.md) · [Restore when DSH will not start](docs/guides/restore-dsh-when-it-wont-start.md)
+[Back up before updating DSH](https://xiaoyuyu6420.github.io/dsh-backup/backup-before-upgrade/) · [Move DSH to a new computer](https://xiaoyuyu6420.github.io/dsh-backup/move-dsh-to-new-computer/) · [Restore when DSH will not start](https://xiaoyuyu6420.github.io/dsh-backup/restore-dsh-when-it-wont-start/)
 
 ## Backup overview
 

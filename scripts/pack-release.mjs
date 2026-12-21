@@ -20,7 +20,7 @@ for (const required of ['lib/index.js', 'lib/client.js', 'rescue/rescue.mjs', 'c
   'package.json', 'README.md', 'README.en.md', 'LICENSE']) {
   assert.ok(files.includes(required), 'Missing package entry: ' + required);
 }
-const packagePolicy = /^(lib\/|rescue\/|cordis\.patch\.yml$|package\.json$|README(\.en)?\.md$|CONTRIBUTING\.md$|LICENSE$|docs\/(?:CHANGELOG(?:\.en)?\.md$|INSTALL\.md$|advanced\.zh\.md$|compatibility\.md$|troubleshooting\.zh\.md$|releases\/\d+\.\d+\.\d+\.md$|guides\/(?:backup-before-upgrade|move-dsh-to-new-computer|restore-dsh-when-it-wont-start)\.md$|assets\/backup-(?:header\.svg|overview-zh\.png)$))/;
+const packagePolicy = /^(lib\/|rescue\/|cordis\.patch\.yml$|package\.json$|README(\.en)?\.md$|CONTRIBUTING\.md$|LICENSE$|docs\/(?:CHANGELOG(?:\.en)?\.md$|INSTALL\.md$|advanced\.zh\.md$|compatibility\.md$|troubleshooting\.zh\.md$|releases\/\d+\.\d+\.\d+\.md$|assets\/backup-(?:header\.svg|overview-zh\.png)$))/;
 assert.ok(files.every(file => packagePolicy.test(file)), 'Unexpected file in npm package');
 for (const readme of ['README.md', 'README.en.md']) {
   const text = fs.readFileSync(path.join(cwd, readme), 'utf8');
