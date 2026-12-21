@@ -1,2 +1,0 @@
-# esbuild preserves blank-line indentation in bundled literals.
-lib/client.js whitespace=-blank-at-eol

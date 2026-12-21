@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DSH 打不开怎么恢复 | DSH Backup</title><meta name="description" content="DeepSeek Harness 启动失败时，如何使用 dsh-backup 自带的独立救援台选择归档、校验和预览恢复。">
+<link rel="canonical" href="https://xiaoyuyu6420.github.io/dsh-backup/restore-dsh-when-it-wont-start/"><meta property="og:url" content="https://xiaoyuyu6420.github.io/dsh-backup/restore-dsh-when-it-wont-start/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="DSH 打不开怎么恢复 | DSH Backup">
+<meta property="og:description" content="DeepSeek Harness 启动失败时，如何使用 dsh-backup 自带的独立救援台选择归档、校验和预览恢复。">
+<meta property="og:locale" content="zh_CN"><style>
+:root{color-scheme:light;--ink:#142727;--tone:#006454;--paper:#f4f5ed;--line:#cad9cd}
+*{box-sizing:border-box} body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.75 system-ui,sans-serif}
+.wrap{width:min(850px,calc(100% - 36px));margin:auto} header,footer{padding:18px 0;border-block-end:1px solid var(--line)}
+footer{border-block-start:1px solid var(--line);border-block-end:0;margin-top:45px;font-size:14px}
+header .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px} main{padding-top:46px}
+a{color:var(--tone);text-underline-offset:.2em} a:focus-visible{outline:3px solid #004939;outline-offset:4px}
+h1{font-size:clamp(2rem,5vw,3.2rem);line-height:1.2;letter-spacing:-.04em;margin:0 0 24px}
+h2{line-height:1.35;margin:1.6em 0 .45em} h1,h2,a,code{overflow-wrap:anywhere}
+.eyebrow{color:var(--tone);font-size:13px;letter-spacing:.17em;font-weight:700;margin:0 0 16px}
+.cards{display:grid;gap:12px;margin:30px 0}.card{display:block;padding:16px 20px;border:1px solid var(--line);border-radius:12px;background:#fff;color:inherit;text-decoration:none}.card:hover{border-color:var(--tone)}.card strong{color:var(--tone);text-decoration:underline}.card span{display:block;margin-top:2px}
+pre{padding:12px;background:#e7eee4;border-radius:8px;overflow:auto;white-space:pre-wrap} code{font-size:.88em} table{width:100%;border-collapse:collapse;table-layout:fixed} td,th{border-bottom:1px solid var(--line);padding:10px;text-align:start;overflow-wrap:anywhere} td:first-child,th:first-child{width:35%} li+li{margin-top:.3em}
+</style></head>
+<body><header><div class="wrap"><a href="../">DSH Backup · 使用指南</a><nav aria-label="项目链接"><a href="https://github.com/xiaoyuyu6420/dsh-backup">GitHub</a> · <a href="https://www.npmjs.com/package/@xiaoyuyu6420/dsh-backup">npm</a></nav></div></header>
+<main class="wrap"><article><h1>DeepSeek Harness 打不开，怎么恢复备份？</h1>
+<p><strong>如果手头有 dsh-backup 归档，可以绕开不能启动的 DSH 主程序，直接打开随备份生成的本地救援台。</strong> 如果以前没备份，救援台不会凭空找回文件；先保留现有数据目录和日志，不要清空后重装。</p>
+<h2>先保留现场，再选归档</h2>
+<ol>
+<li>退出仍在运行的 DSH 实例，避免恢复时后台继续写。尽量原样保留现有 DSH 数据目录；不要先删掉它。</li>
+<li>打开备份目录（默认是桌面的 <strong>DSH Backups</strong>）。如果备份目录放在 DSH 数据目录内部，按<a href="https://github.com/xiaoyuyu6420/dsh-backup/blob/main/docs/advanced.zh.md">恢复前提</a>处理：整包恢复前先把整个备份目录移到外面，再使用该位置。</li>
+<li>双击同目录下的「点我恢复」（Windows <code>.bat</code>、macOS <code>.command</code>、Linux <code>.sh</code>），或从该目录执行 <code>node rescue.mjs</code>。它不依赖 DSH 主程序，但仍需要可用的 Node.js 和系统 tar。</li>
+</ol>
+<h2>校验 → 预览 → 恢复 → 重启确认</h2>
+<p>在救援页里选择<strong>问题出现之前</strong>且校验可通过的一份归档，打开恢复预览。确认目标目录和会影响的范围后再执行。加密备份要带原始配套文件和正确口令；校验通过不代表已经验证过口令。</p>
+<p>恢复完成后重新启动 DSH，打开一条需要找回的旧会话。仍打不开时，先留下旧目录和报错；不要为了让提示消失而连换几份归档覆盖数据。提交反馈时写明系统、DSH 和插件版本、错误内容以及卡在哪一步，不要上传归档、密钥或整份会话日志。</p>
+<p><strong>只有一条会话打不开，其他功能正常？</strong> 先从<a href="https://github.com/xiaoyuyu6420/dsh-backup/blob/main/docs/troubleshooting.zh.md">只读会话体检</a>开始；整包恢复会影响更多数据，不是首选。</p>
+<p><a href="https://github.com/xiaoyuyu6420/dsh-backup">项目首页</a> · <a href="../backup-before-upgrade/">补做一次备份演练</a> · <a href="https://github.com/xiaoyuyu6420/dsh-backup/issues">提交问题</a></p>
+</article><aside aria-label="其他指南"><a href="../backup-before-upgrade/">升级前怎么备份 DSH</a> · <a href="../move-dsh-to-new-computer/">DSH 换电脑怎么迁移</a></aside></main><footer><div class="wrap">MIT 开源插件 · 非 DeepSeek 官方产品 · <a href="https://github.com/xiaoyuyu6420/dsh-backup/issues">报告问题</a></div></footer></body></html>

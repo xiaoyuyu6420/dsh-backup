@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>升级前怎么备份 DSH | DSH Backup</title><meta name="description" content="升级 DeepSeek Harness 前备份会话、设置和技能。区分归档、校验与试恢复，确认旧会话能打开再升级。">
+<link rel="canonical" href="https://xiaoyuyu6420.github.io/dsh-backup/backup-before-upgrade/"><meta property="og:url" content="https://xiaoyuyu6420.github.io/dsh-backup/backup-before-upgrade/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="升级前怎么备份 DSH | DSH Backup">
+<meta property="og:description" content="升级 DeepSeek Harness 前备份会话、设置和技能。区分归档、校验与试恢复，确认旧会话能打开再升级。">
+<meta property="og:locale" content="zh_CN"><style>
+:root{color-scheme:light;--ink:#142727;--tone:#006454;--paper:#f4f5ed;--line:#cad9cd}
+*{box-sizing:border-box} body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.75 system-ui,sans-serif}
+.wrap{width:min(850px,calc(100% - 36px));margin:auto} header,footer{padding:18px 0;border-block-end:1px solid var(--line)}
+footer{border-block-start:1px solid var(--line);border-block-end:0;margin-top:45px;font-size:14px}
+header .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px} main{padding-top:46px}
+a{color:var(--tone);text-underline-offset:.2em} a:focus-visible{outline:3px solid #004939;outline-offset:4px}
+h1{font-size:clamp(2rem,5vw,3.2rem);line-height:1.2;letter-spacing:-.04em;margin:0 0 24px}
+h2{line-height:1.35;margin:1.6em 0 .45em} h1,h2,a,code{overflow-wrap:anywhere}
+.eyebrow{color:var(--tone);font-size:13px;letter-spacing:.17em;font-weight:700;margin:0 0 16px}
+.cards{display:grid;gap:12px;margin:30px 0}.card{display:block;padding:16px 20px;border:1px solid var(--line);border-radius:12px;background:#fff;color:inherit;text-decoration:none}.card:hover{border-color:var(--tone)}.card strong{color:var(--tone);text-decoration:underline}.card span{display:block;margin-top:2px}
+pre{padding:12px;background:#e7eee4;border-radius:8px;overflow:auto;white-space:pre-wrap} code{font-size:.88em} table{width:100%;border-collapse:collapse;table-layout:fixed} td,th{border-bottom:1px solid var(--line);padding:10px;text-align:start;overflow-wrap:anywhere} td:first-child,th:first-child{width:35%} li+li{margin-top:.3em}
+</style></head>
+<body><header><div class="wrap"><a href="../">DSH Backup · 使用指南</a><nav aria-label="项目链接"><a href="https://github.com/xiaoyuyu6420/dsh-backup">GitHub</a> · <a href="https://www.npmjs.com/package/@xiaoyuyu6420/dsh-backup">npm</a></nav></div></header>
+<main class="wrap"><article><h1>DeepSeek Harness（DSH）怎么备份？升级前先做这一份</h1>
+<p>如果你正要更新 DSH，先给当前还能正常打开的会话留一份快照。<strong>备份完成、归档校验通过、会话能重新打开，是三件不同的事。</strong> 升级前最值得花时间确认的是第三件。</p>
+<h2>先做一份备份</h2>
+<p>桌面端在应用内的插件管理器添加 <code>@xiaoyuyu6420/dsh-backup</code>。Web 版在系统终端运行：</p>
+<pre><code class="language-sh">dsh plugin --profile web add @xiaoyuyu6420/dsh-backup
+</code></pre>
+<p>重启 DSH，在插件面板点「立即备份」，或在 <strong>DSH 会话里</strong>输入 <code>/backup</code>。默认保存到桌面的 <strong>DSH Backups</strong>。使用 DSH 0.3 RC 时，先查看<a href="https://github.com/xiaoyuyu6420/dsh-backup/blob/main/docs/compatibility.md">兼容性表</a>；0.14.8 不适配该系列，不要绕过安装检查。</p>
+<h2>看结果，不只看有没有文件</h2>
+<table>
+<thead>
+<tr>
+<th>要确认什么</th>
+<th>怎么看</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>这次有没有把需要的文件带上</td>
+<td>看面板里是否有会话隔离、遗漏或扫描未完成的提示。核对工作区、共享技能、项目技能是否在 DSH 数据目录内；目录外的东西单独备份。</td>
+</tr>
+<tr>
+<td>复制来的归档有没有变化</td>
+<td>用面板「校验」复查，或在刚做完且未生成其他归档时运行 <code>/backup verify latest</code>。v0.15.0 的新归档写完会自动校验。</td>
+</tr>
+<tr>
+<td>更新失败时会不会真的读得回来</td>
+<td>先预览，再在隔离环境恢复一份，启动 DSH，打开你最在意的一条旧会话。归档校验无法代替这一步。</td>
+</tr>
+</tbody>
+</table>
+<h2>给自己留一条退路</h2>
+<p>把选中的归档和同名配套文件一起复制到别处。不要把唯一副本留在同一块盘；如果归档加了密，还要保留同名 <code>.encrypted.json</code> 和口令，口令不要跟归档放在一起。确认副本能用前不要删除旧档。</p>
+<p>如果你打算顺便换机器，按<a href="../move-dsh-to-new-computer/">换机迁移指南</a>核对覆盖范围和凭据；如果升级后 DSH 启不来，直接看<a href="../restore-dsh-when-it-wont-start/">进程外救援</a>。</p>
+<p><a href="https://github.com/xiaoyuyu6420/dsh-backup">项目首页</a> · <a href="https://www.npmjs.com/package/@xiaoyuyu6420/dsh-backup">npm 安装包</a> · <a href="https://github.com/xiaoyuyu6420/dsh-backup/releases/tag/v0.15.0">v0.15.0 发布说明</a></p>
+</article><aside aria-label="其他指南"><a href="../move-dsh-to-new-computer/">DSH 换电脑怎么迁移</a> · <a href="../restore-dsh-when-it-wont-start/">DSH 打不开怎么恢复</a></aside></main><footer><div class="wrap">MIT 开源插件 · 非 DeepSeek 官方产品 · <a href="https://github.com/xiaoyuyu6420/dsh-backup/issues">报告问题</a></div></footer></body></html>
