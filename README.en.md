@@ -1,10 +1,10 @@
-# dsh-backup
+# dsh-backup: Back up, restore, and migrate DeepSeek Harness
 
 **Back up your DeepSeek Harness sessions, settings, and skills. Preview what will be restored before you replace anything.**
 
 ![dsh-backup](docs/assets/backup-header.svg)
 
-[简体中文](README.md) · [Compatibility](docs/compatibility.md) · [Changelog](docs/CHANGELOG.en.md) · [Report a problem](https://github.com/xiaoyuyu6420/dsh-backup/issues)
+[Online guides (Chinese)](https://xiaoyuyu6420.github.io/dsh-backup/) · [简体中文](README.md) · [Compatibility](docs/compatibility.md) · [Changelog](docs/CHANGELOG.en.md) · [Report a problem](https://github.com/xiaoyuyu6420/dsh-backup/issues)
 
 ## Make your first backup
 
@@ -31,6 +31,10 @@ The backup covers sessions, settings, and skills inside the DSH data directory o
 | **Moving to another computer** | Copy the archive and its companion files, then preview the restore on the new machine. By default, only known credential paths are redacted. If you changed those rules or made a credentials-only backup, check the archive before sharing or syncing it. |
 
 To back up every 12 hours, run **/backup auto 12**.
+
+## Step-by-step guides (Chinese)
+
+[Back up before updating DSH](https://xiaoyuyu6420.github.io/dsh-backup/backup-before-upgrade/) · [Move DSH to a new computer](https://xiaoyuyu6420.github.io/dsh-backup/move-dsh-to-new-computer/) · [Restore when DSH will not start](https://xiaoyuyu6420.github.io/dsh-backup/restore-dsh-when-it-wont-start/)
 
 ## Backup overview
 
