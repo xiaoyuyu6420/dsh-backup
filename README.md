@@ -1,13 +1,13 @@
-# dsh-backup
+# dsh-backup：DeepSeek Harness 备份、恢复与换机迁移
 
-**DSH 升级翻车、误删会话或换电脑？先备份，再预览恢复。**
+**升级 DeepSeek Harness（DSH）、换电脑或误删会话？先备份本地会话、设置和技能，再预览恢复。**
 
 ![dsh-backup](docs/assets/backup-header.svg)
 
 [![npm](https://img.shields.io/npm/v/@xiaoyuyu6420/dsh-backup?label=npm)](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-backup)
 [![CI](https://github.com/xiaoyuyu6420/dsh-backup/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xiaoyuyu6420/dsh-backup/actions/workflows/ci.yml)
 
-[English](README.en.md) · [兼容性](docs/compatibility.md) · [更新记录](docs/CHANGELOG.md) · [报告问题](https://github.com/xiaoyuyu6420/dsh-backup/issues)
+[在线指南](https://xiaoyuyu6420.github.io/dsh-backup/) · [English](README.en.md) · [兼容性](docs/compatibility.md) · [更新记录](docs/CHANGELOG.md) · [报告问题](https://github.com/xiaoyuyu6420/dsh-backup/issues)
 
 ## 先备份一次
 
@@ -34,6 +34,10 @@ dsh plugin --profile web add @xiaoyuyu6420/dsh-backup
 | **要换电脑** | 带走归档和配套文件，在新机上先预览再恢复。默认只脱敏已识别的凭据路径；如果改过脱敏规则或单独备份凭据，先检查归档里有什么，再分享或同步。 |
 
 想定时备份？输入 **/backup auto 12**，每 12 小时跑一次。
+
+## 按问题找教程
+
+[DSH 升级前怎么备份](docs/guides/backup-before-upgrade.md) · [DSH 换机怎么迁移](docs/guides/move-dsh-to-new-computer.md) · [DSH 打不开怎么恢复](docs/guides/restore-dsh-when-it-wont-start.md)
 
 ## 中文界面
 
