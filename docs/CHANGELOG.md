@@ -1,5 +1,7 @@
 # 版本记录
 
+- **0.15.1**：[修复会话扫描边界误判与备份轮换诊断](releases/0.15.1.md)。
+
 - **0.15.0**：[中文备份总览与 DSH 0.3 RC 适配](releases/0.15.0.md)。公开版本以 [npm](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-backup) 为准。
 
 - **0.14.8** —— 修复 [#149](https://github.com/xiaoyuyu6420/dsh-backup/issues/149)：Windows 自带 tar 明确报告 Drydock 的 `profiles/<profile>/rescue-daemon.log` 无法读取时，仅跳过受影响的运行日志；逐个发现锁定日志时最多重试三次，仍报告遗漏并暂停轮换以保留旧档。会话读失败继续中止备份。

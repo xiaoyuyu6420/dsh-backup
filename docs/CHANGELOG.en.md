@@ -1,5 +1,7 @@
 # Release history
 
+- **0.15.1**: [Fix the exact scan limit and explain paused retention](releases/0.15.1.md).
+
 - **0.15.0**: backup overview and DSH 0.3 RC compatibility ([release notes, Chinese](releases/0.15.0.md)). Check [npm](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-backup) for the currently published version.
 
 - **0.14.8** — Fix [#149](https://github.com/xiaoyuyu6420/dsh-backup/issues/149): if Windows native tar explicitly cannot read Drydock’s `profiles/<profile>/rescue-daemon.log`, retry without the affected runtime log, up to three retries if new exact denials are reported. Report the omission and pause rotation to preserve older backups. Session read failures still abort.
