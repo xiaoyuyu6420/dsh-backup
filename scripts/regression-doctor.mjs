@@ -253,7 +253,7 @@ try {
     // Force the two orders only for this synthetic directory; OS enumeration is unspecified.
     fs.readdir = async (dir, options) => {
       const entries = await readdir(dir, options);
-      if (dir !== capFixture || !options?.withFileTypes) return entries;
+      if (String(dir).replaceAll('\\', '/') !== capFixture.replaceAll('\\', '/') || !options?.withFileTypes) return entries;
       const sorted = entries.sort((a, b) => a.name.localeCompare(b.name));
       const candidates = sorted.filter((d) => /^\d{4}$/.test(d.name));
       const other = sorted.filter((d) => !/^\d{4}$/.test(d.name));
