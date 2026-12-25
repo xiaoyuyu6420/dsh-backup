@@ -1,6 +1,6 @@
 {
   "name": "@xiaoyuyu6420/dsh-backup",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "description": "备份、校验和恢复 DeepSeek Harness 的会话、设置与技能。 Local backup, verification, and recovery for DeepSeek Harness.",
   "type": "module",
   "packageManager": "pnpm@11.24.0",

@@ -1,6 +1,7 @@
 /** #143: synthetic logs only, through the command/tool/panel/timer/rescue entry points. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import * as zlib from 'node:zlib';
 import { SESSION_LIMITS, decodeZstdLog, decodePlainLog, readSessionBytes, SessionLimitError, SessionCorruptError } from '../lib/session-log.js';
@@ -201,6 +202,197 @@ try {
     assert.equal(partialScan.incomplete, true); assert.equal(partialBackup.archiveStatus, 'unverified');
     assert.equal(partialBackup.retentionPaused, true); assert.equal(partialBackup.validation.scanIncomplete, true);
   });
+  check('#155 depth diagnostic is coarse and shared by panel and CLI', () => {
+    assert.deepEqual(partialScan.scanIssues, ['depth_limit']);
+    assert.deepEqual(partialBackup.validation.scanIssues, ['depth_limit']);
+    assert.match(partialScan.summary, /目录深度上限/);
+    assert.doesNotMatch(partialScan.summary, /deep-synthetic/);
+  });
+  const partialCLI = await mock.handler('doctor');
+  assert.match(partialCLI.text, /目录深度上限/); checks++;
   await fs.rm(deepRoot, { recursive: true });
+  const absentRoot = t.dsh + '-temporarily-unavailable';
+  await fs.rename(t.dsh, absentRoot);
+  try {
+    const unread = await panel.doctorScan();
+    check('#155 unavailable directory yields a path-free diagnostic and never claims coverage', () => {
+      assert.equal(unread.incomplete, true);
+      assert.deepEqual(unread.scanIssues, ['directory_read']);
+      assert.match(unread.summary, /目录未能读取/);
+      assert.ok(!unread.summary.includes(t.dsh));
+    });
+  } finally { await fs.rename(absentRoot, t.dsh); }
+  assert.deepEqual((await panel.doctorScan()).scanIssues, []); checks++;
+  const capHome = await mkTmpHome();
+  const capFixture = capHome.dsh;
+  try {
+    await fs.rm(`${capFixture}/sessions`, { recursive: true });
+    const capHost = makeCtx(capHome);
+    apply(capHost.ctx, { keep: 7 });
+    const capPanel = capHost.services.find((s) => s.name === 'backupPanel');
+    for (let start = 0; start < 4001; start += 64) {
+      await Promise.all(Array.from({length: Math.min(64, 4001 - start)}, async (_, offset) => {
+        const dir = `${capFixture}/${String(start + offset).padStart(4, '0')}`;
+        await fs.mkdir(dir);
+        await fs.writeFile(`${dir}/session.v4.jsonl`, header);
+      }));
+    }
+    const capped = await capPanel.doctorScan();
+    check('#155 file limit distinguishes coverage from skipped log validation', () => {
+      assert.equal(capped.incomplete, true);
+      assert.equal(capped.scanned, 4000);
+      assert.deepEqual(capped.scanIssues, ['candidate_limit']);
+      assert.match(capped.summary, /会话文件数上限/);
+      assert.doesNotMatch(capped.summary, /candidate-limit-synthetic/);
+    });
+    await fs.rm(`${capFixture}/4000`, { recursive: true });
+    await fs.writeFile(`${capFixture}/README`, 'not a session log');
+    await fs.mkdir(`${capFixture}/vault`);
+    const readdir = fs.readdir;
+    let order = 'first';
+    // Force the two orders only for this synthetic directory; OS enumeration is unspecified.
+    fs.readdir = async (dir, options) => {
+      const entries = await readdir(dir, options);
+      if (String(dir).replaceAll('\\', '/') !== capFixture.replaceAll('\\', '/') || !options?.withFileTypes) return entries;
+      const sorted = entries.sort((a, b) => a.name.localeCompare(b.name));
+      const candidates = sorted.filter((d) => /^\d{4}$/.test(d.name));
+      const other = sorted.filter((d) => !/^\d{4}$/.test(d.name));
+      return order === 'first' ? [...other, ...candidates] : [...candidates, ...other];
+    };
+    syncBuiltinESMExports();
+    try {
+      for (order of ['first', 'last']) {
+        const exact = await capPanel.doctorScan();
+        check(`#155 exact cap ignores README and explicitly skipped directory (${order})`, () => {
+          assert.equal(exact.scanned, 4000);
+          assert.equal(exact.incomplete, false);
+          assert.deepEqual(exact.scanIssues, []);
+        });
+      }
+      await fs.mkdir(`${capFixture}/unvisited`);
+      const unknown = await capPanel.doctorScan();
+      check('#155 exact cap stays incomplete with an unvisited eligible directory', () => {
+        assert.equal(unknown.scanned, 4000);
+        assert.equal(unknown.incomplete, true);
+        assert.deepEqual(unknown.scanIssues, ['candidate_limit']);
+      });
+    } finally {
+      fs.readdir = readdir;
+      syncBuiltinESMExports();
+    }
+  } finally { await rmTemp(capHome.dir); }
+
+
+  // #155: a skipped decode is not the same as incomplete directory coverage.
+  const rotation = await mkTmpHome();
+  try {
+    await fs.mkdir(`${rotation.dsh}/sessions/rotation`, { recursive: true });
+    const rotationRel = `sessions/rotation/${rel.split('/').at(-1)}`;
+    const rotationFile = `${rotation.dsh}/${rotationRel}`;
+    await fs.writeFile(rotationFile, good);
+    const harness = makeCtx(rotation);
+    apply(harness.ctx, { keep: 7 });
+    const rotationPanel = harness.services.find((s) => s.name === 'backupPanel');
+    const healthy = await rotationPanel.backup(7);
+    assert.equal(healthy.archiveStatus, 'complete');
+    const healthyName = healthy.path.split('/').at(-1);
+    const todayPrefix = healthyName.match(/^dsh-\d{8}-/)[0];
+    const healthyArchive = await fs.readFile(healthy.path);
+    await fs.unlink(healthy.path);
+    const list = async () => (await fs.readdir(rotation.root)).filter(n => /^dsh-\d.*\.tar\.gz$/.test(n)).sort();
+    for (let i = 1; i <= 7; i++) {
+      await fs.writeFile(`${rotation.root}/${todayPrefix}00000000${i}.tar.gz`, healthyArchive);
+    }
+    await fs.writeFile(rotationFile, large);
+    async function rotationTick(blocked) {
+      const before = await list();
+      const index = harness.timeouts.length;
+      await harness.handler('auto 2');
+      await harness.timeouts[index].fn();
+      const after = await list();
+      const added = after.filter(n => !before.includes(n));
+      assert.equal(added.length, 1, 'each tick writes a distinct archive');
+      const name = added[0];
+      const expected = [...before, name].sort();
+      assert.deepEqual(after, blocked ? expected : expected.slice(-7));
+      const meta = JSON.parse(await fs.readFile(`${rotation.root}/${name}.meta.json`, 'utf8'));
+      const receipt = JSON.parse(await fs.readFile(`${rotation.root}/auto.json`, 'utf8'));
+      assert.equal(meta.validation.scanIncomplete, blocked);
+      assert.deepEqual(meta.validation.unverified.map(entry => entry.rel), [rotationRel]);
+      assert.equal(receipt.lastAutoError, null);
+      assert.equal(receipt.lastAutoWarning.status, 'unverified');
+      assert.equal(receipt.lastAutoWarning.message.includes('已暂停轮换'), blocked);
+      assert.deepEqual(meta.validation.scanIssues, blocked ? ['depth_limit'] : undefined);
+      assert.equal(receipt.lastAutoWarning.message.includes('目录深度上限'), blocked);
+      assert.doesNotMatch(receipt.lastAutoWarning.message, /extra-directory|sessions\/deep/);
+      const payload = spawnSync('tar', ['-xOzf', name, `.dsh/${rotationRel}`], { cwd: rotation.root, maxBuffer: large.length + 1024 });
+      assert.equal(payload.status, 0, payload.stderr?.toString());
+      assert.deepEqual(payload.stdout, large);
+      assert.deepEqual(await fs.readFile(rotationFile), large);
+    }
+    await rotationTick(false);
+    for (const subtree of ['extra-directory', 'sessions/deep']) {
+      const root = `${rotation.dsh}/${subtree}`;
+      const deep = `${root}/${Array(9).fill('d').join('/')}`;
+      await fs.mkdir(deep, { recursive: true });
+      if (subtree.startsWith('sessions/')) await fs.writeFile(`${deep}/session.v4.jsonl`, header);
+      await rotationTick(true);
+      await fs.rm(root, { recursive: true });
+      await rotationTick(false);
+    }
+    check('#155 automatic keep=7 pauses and resumes on coverage while the same skipped bytes stay archived', () => {});
+  } finally { await rmTemp(rotation.dir); }
+  // #155: manual expiry cleanup must preserve archives if Doctor cannot finish.
+  const expiry = await mkTmpHome();
+  try {
+    const session = `${expiry.dsh}/sessions/expiry/session.v4.jsonl`;
+    await fs.mkdir(session.slice(0, session.lastIndexOf('/')), { recursive: true });
+    await fs.writeFile(session, header);
+    const harness = makeCtx(expiry);
+    apply(harness.ctx, { keep: 7 });
+    const expiryPanel = harness.services.find((s) => s.name === 'backupPanel');
+    const healthy = await expiryPanel.backup(7);
+    assert.equal(healthy.archiveStatus, 'complete');
+    const prefix = healthy.path.split('/').at(-1).match(/^dsh-\d{8}-/)[0];
+    const redundant = `${prefix}000000000.tar.gz`;
+    const keepNames = Array.from({ length: 7 }, (_, i) => `${prefix}23595999${i}.tar.gz`);
+    const daily = 'dsh-20200101-000000000.tar.gz';
+    const archive = await fs.readFile(healthy.path);
+    await fs.unlink(healthy.path);
+    for (const name of [...keepNames, redundant, daily]) await fs.writeFile(`${expiry.root}/${name}`, archive);
+    const sidecar = `${expiry.root}/${redundant}.sha256`;
+    await fs.writeFile(sidecar, 'synthetic checksum marker');
+    const partial = `${expiry.dsh}/extra/${Array(9).fill('d').join('/')}`;
+    await fs.mkdir(partial, { recursive: true });
+    const scan = await expiryPanel.doctorScan();
+    assert.equal(scan.incomplete, true);
+    assert.equal(scan.corruptCount, 0);
+    const stopped = await expiryPanel.cleanup('expired');
+    assert.match(stopped.summary, /未完成/);
+    assert.equal(stopped.removed, 0);
+    const cliStopped = await harness.handler('disk clean-expired');
+    assert.match(cliStopped.text, /未完成/);
+    async function assertArchive(name) {
+      assert.deepEqual(await fs.readFile(`${expiry.root}/${name}`), archive);
+    }
+    await assertArchive(redundant);
+    assert.equal(await exists(sidecar), true);
+    await fs.rm(`${expiry.dsh}/extra`, { recursive: true });
+    await fs.writeFile(session, '{"type":"wrong"}\n');
+    const corrupt = await expiryPanel.doctorScan();
+    assert.equal(corrupt.incomplete, false);
+    assert.equal(corrupt.corruptCount, 1);
+    const corruptStopped = await harness.handler('disk clean-expired');
+    assert.match(corruptStopped.text, /损坏会话/);
+    await assertArchive(redundant);
+    assert.equal(await exists(sidecar), true);
+    await fs.writeFile(session, header);
+    const resumed = await expiryPanel.cleanup('expired');
+    assert.deepEqual(resumed.names, [redundant]);
+    assert.equal(await exists(`${expiry.root}/${redundant}`), false);
+    assert.equal(await exists(sidecar), false);
+    for (const name of [...keepNames, daily]) await assertArchive(name);
+    check('#155 manual cleanup blocks on incomplete and corrupt scans, then prunes only redundant archives', () => {});
+  } finally { await rmTemp(expiry.dir); }
   console.log(`PASS ${checks} Doctor/backup regressions (${process.version}; zstd=${hasZstd})`);
 } finally { await rmTemp(t.dir); }

@@ -383,6 +383,56 @@ async function main() {
       const backupPrefix = `${path.basename(home)}/bkdest`;
       check('内部备份目录及其 vault 不进入归档', entries.every((entry) => entry !== backupPrefix && !entry.startsWith(`${backupPrefix}/`)));
     }
+    // #155: exercise manual expiry via authenticated RPC, using only this test's archives.
+    if (bk?.ok) {
+      const root = path.join(home, 'bkdest');
+      const originalName = path.basename(bk.path);
+      const prefix = originalName.match(/^dsh-\d{8}-/)[0];
+      const keep = Number((await rpc('status')).keepDefault);
+      if (!Number.isInteger(keep) || keep < 1 || keep > 100) throw new Error('unexpected fixture keep value');
+      const stableArchive = fs.readFileSync(bk.path);
+      const recent = Array.from({ length: keep - 1 }, (_, i) => `${prefix}235959${String(999 - i).padStart(3, '0')}.tar.gz`)
+        .filter(name => name !== originalName);
+      const redundant = `${prefix}000000000.tar.gz`;
+      const older = 'dsh-20200101-000000000.tar.gz';
+      const fixtureCopies = [...recent, redundant, older];
+      const incompleteRoot = path.join(root, 'deep-output-fixture');
+      const sidecar = path.join(root, redundant + '.sha256');
+      const covers = name => {
+        try { return fs.readFileSync(path.join(root, name)).equals(stableArchive); } catch { return false; }
+      };
+      try {
+        for (const name of fixtureCopies) fs.writeFileSync(path.join(root, name), stableArchive, { flag: 'wx' });
+        fs.writeFileSync(sidecar, 'synthetic marker', { flag: 'wx' });
+        fs.mkdirSync(path.join(incompleteRoot, ...Array(9).fill('d')), { recursive: true });
+        const scan = await rpc('doctorScan');
+        check('#155 nested backup destination can leave Doctor incomplete without known corruption',
+          scan?.incomplete === true && scan?.corruptCount === 0 && scan?.scanIssues?.join(',') === 'depth_limit'
+          && /目录深度上限/.test(scan.summary) && !scan.summary.includes('deep-output-fixture'));
+        const stopped = await rpc('cleanup', { scope: 'expired' });
+        check('#155 incomplete scan blocks manual expiry on the real host',
+          stopped?.ok === true && stopped?.removed === 0 && /未完成/.test(stopped?.summary ?? '') && covers(redundant) && fs.existsSync(sidecar),
+          JSON.stringify(stopped).slice(0, 240));
+        fs.rmSync(incompleteRoot, { recursive: true });
+        const covered = await rpc('doctorScan');
+        const cleaned = await rpc('cleanup', { scope: 'expired' });
+        check('#155 restored coverage prunes only redundant same-day archive and preserves daily tier',
+          covered?.incomplete === false && covered?.scanIssues?.length === 0 && cleaned?.ok === true && cleaned?.names?.length === 1 && cleaned.names[0] === redundant
+          && !fs.existsSync(path.join(root, redundant)) && !fs.existsSync(sidecar)
+          && [...recent, older, originalName].every(covers), JSON.stringify(cleaned).slice(0, 240));
+        fs.mkdirSync(path.join(incompleteRoot, ...Array(9).fill('d')), { recursive: true });
+        const partial = await rpc('backup');
+        check('#155 real host backup shows path-free scan reason and preserves old archives',
+          partial?.ok === true && partial?.retentionPaused === true
+          && partial?.validation?.scanIssues?.join(',') === 'depth_limit'
+          && /目录深度上限/.test(partial?.summary ?? '') && !partial.summary.includes('deep-output-fixture')
+          && [...recent, older, originalName].every(covers));
+      } finally {
+        fs.rmSync(incompleteRoot, { recursive: true, force: true });
+        for (const name of fixtureCopies) fs.rmSync(path.join(root, name), { force: true });
+        fs.rmSync(sidecar, { force: true });
+      }
+    }
     // 0.14.0：备份目录根要落一份人话版使用说明——用户第一次打开文件夹时的入口
     check('备份目录写入 使用说明.txt（0.14.0）', (() => {
       try {
