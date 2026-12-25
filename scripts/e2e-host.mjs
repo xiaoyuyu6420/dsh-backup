@@ -420,6 +420,13 @@ async function main() {
           covered?.incomplete === false && covered?.scanIssues?.length === 0 && cleaned?.ok === true && cleaned?.names?.length === 1 && cleaned.names[0] === redundant
           && !fs.existsSync(path.join(root, redundant)) && !fs.existsSync(sidecar)
           && [...recent, older, originalName].every(covers), JSON.stringify(cleaned).slice(0, 240));
+        fs.mkdirSync(path.join(incompleteRoot, ...Array(9).fill('d')), { recursive: true });
+        const partial = await rpc('backup');
+        check('#155 real host backup shows path-free scan reason and preserves old archives',
+          partial?.ok === true && partial?.retentionPaused === true
+          && partial?.validation?.scanIssues?.join(',') === 'depth_limit'
+          && /目录深度上限/.test(partial?.summary ?? '') && !partial.summary.includes('deep-output-fixture')
+          && [...recent, older, originalName].every(covers));
       } finally {
         fs.rmSync(incompleteRoot, { recursive: true, force: true });
         for (const name of fixtureCopies) fs.rmSync(path.join(root, name), { force: true });
