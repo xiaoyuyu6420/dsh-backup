@@ -1,6 +1,7 @@
 /** #143: synthetic logs only, through the command/tool/panel/timer/rescue entry points. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import * as zlib from 'node:zlib';
 import { SESSION_LIMITS, decodeZstdLog, decodePlainLog, readSessionBytes, SessionLimitError, SessionCorruptError } from '../lib/session-log.js';
@@ -221,9 +222,13 @@ try {
     });
   } finally { await fs.rename(absentRoot, t.dsh); }
   assert.deepEqual((await panel.doctorScan()).scanIssues, []); checks++;
-  const capFixture = `${t.dsh}/candidate-limit-synthetic`;
-  await fs.mkdir(capFixture);
+  const capHome = await mkTmpHome();
+  const capFixture = capHome.dsh;
   try {
+    await fs.rm(`${capFixture}/sessions`, { recursive: true });
+    const capHost = makeCtx(capHome);
+    apply(capHost.ctx, { keep: 7 });
+    const capPanel = capHost.services.find((s) => s.name === 'backupPanel');
     for (let start = 0; start < 4001; start += 64) {
       await Promise.all(Array.from({length: Math.min(64, 4001 - start)}, async (_, offset) => {
         const dir = `${capFixture}/${String(start + offset).padStart(4, '0')}`;
@@ -231,7 +236,7 @@ try {
         await fs.writeFile(`${dir}/session.v4.jsonl`, header);
       }));
     }
-    const capped = await panel.doctorScan();
+    const capped = await capPanel.doctorScan();
     check('#155 file limit distinguishes coverage from skipped log validation', () => {
       assert.equal(capped.incomplete, true);
       assert.equal(capped.scanned, 4000);
@@ -239,7 +244,42 @@ try {
       assert.match(capped.summary, /会话文件数上限/);
       assert.doesNotMatch(capped.summary, /candidate-limit-synthetic/);
     });
-  } finally { await fs.rm(capFixture, { recursive: true }); }
+    await fs.rm(`${capFixture}/4000`, { recursive: true });
+    await fs.writeFile(`${capFixture}/README`, 'not a session log');
+    await fs.mkdir(`${capFixture}/vault`);
+    const readdir = fs.readdir;
+    let order = 'first';
+    // Force the two orders only for this synthetic directory; OS enumeration is unspecified.
+    fs.readdir = async (dir, options) => {
+      const entries = await readdir(dir, options);
+      if (dir !== capFixture || !options?.withFileTypes) return entries;
+      const sorted = entries.sort((a, b) => a.name.localeCompare(b.name));
+      const candidates = sorted.filter((d) => /^\d{4}$/.test(d.name));
+      const other = sorted.filter((d) => !/^\d{4}$/.test(d.name));
+      return order === 'first' ? [...other, ...candidates] : [...candidates, ...other];
+    };
+    syncBuiltinESMExports();
+    try {
+      for (order of ['first', 'last']) {
+        const exact = await capPanel.doctorScan();
+        check(`#155 exact cap ignores README and explicitly skipped directory (${order})`, () => {
+          assert.equal(exact.scanned, 4000);
+          assert.equal(exact.incomplete, false);
+          assert.deepEqual(exact.scanIssues, []);
+        });
+      }
+      await fs.mkdir(`${capFixture}/unvisited`);
+      const unknown = await capPanel.doctorScan();
+      check('#155 exact cap stays incomplete with an unvisited eligible directory', () => {
+        assert.equal(unknown.scanned, 4000);
+        assert.equal(unknown.incomplete, true);
+        assert.deepEqual(unknown.scanIssues, ['candidate_limit']);
+      });
+    } finally {
+      fs.readdir = readdir;
+      syncBuiltinESMExports();
+    }
+  } finally { await rmTemp(capHome.dir); }
 
 
   // #155: a skipped decode is not the same as incomplete directory coverage.
