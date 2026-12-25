@@ -204,6 +204,7 @@ try {
   });
   check('#155 depth diagnostic is coarse and shared by panel and CLI', () => {
     assert.deepEqual(partialScan.scanIssues, ['depth_limit']);
+    assert.deepEqual(partialBackup.validation.scanIssues, ['depth_limit']);
     assert.match(partialScan.summary, /目录深度上限/);
     assert.doesNotMatch(partialScan.summary, /deep-synthetic/);
   });
@@ -321,6 +322,9 @@ try {
       assert.equal(receipt.lastAutoError, null);
       assert.equal(receipt.lastAutoWarning.status, 'unverified');
       assert.equal(receipt.lastAutoWarning.message.includes('已暂停轮换'), blocked);
+      assert.deepEqual(meta.validation.scanIssues, blocked ? ['depth_limit'] : undefined);
+      assert.equal(receipt.lastAutoWarning.message.includes('目录深度上限'), blocked);
+      assert.doesNotMatch(receipt.lastAutoWarning.message, /extra-directory|sessions\/deep/);
       const payload = spawnSync('tar', ['-xOzf', name, `.dsh/${rotationRel}`], { cwd: rotation.root, maxBuffer: large.length + 1024 });
       assert.equal(payload.status, 0, payload.stderr?.toString());
       assert.deepEqual(payload.stdout, large);
