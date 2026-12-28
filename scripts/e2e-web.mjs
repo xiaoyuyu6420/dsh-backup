@@ -333,6 +333,7 @@ try {
       destination: value?.destination ?? null,
       receipt: value?.receipts?.restore ?? null,
       card: (await card.allTextContents())[0] ?? null,
+      profilePatchContainsDestination: fs.existsSync(patch) && fs.readFileSync(patch, 'utf8').includes(destination),
     };
   }
   await captureRestoreReceipt('afterRestore');
