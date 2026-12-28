@@ -15,6 +15,10 @@ e2e 脚本的断言清单见 `scripts/e2e-host.mjs` 头注释；其中 **HTML �
 
 真实宿主测试默认使用 `npm root -g` 下的 `@deepseek-ai/dsh`，本地 npm/pnpm 安装可用 `DSH_E2E_HOST_ROOT=/path/to/node_modules/@deepseek-ai/dsh node scripts/e2e-host.mjs` 指定。CLI 与严格会话解码器均从该安装解析，不依赖仓库内 `.e2e-host` 缓存。`Host compat` 只追踪上游最新版本；PR 与发布共用固定版本矩阵。兼容性 issue 只由每日巡检更新。
 
+## 0.15.2：DSH 0.4.0-rc.1
+
+只新增精确的 `0.4.0-rc.1`，保留旧版宿主支持，不代表兼容后续 0.4 RC。新版宿主的调度绑定插件生命周期；ZIP 按「工作区」识别默认 JSON 工作区注册表。自定义 SQLite 持久化未验证。
+
 ## 0.15.0：DSH 0.3 RC 适配（#151）
 
 在隔离 web profile 中，原版 0.14.8 的 tarball 被宿主按 `engines.dsh` 拒装并回滚。补丁将该声明与六个 DSH peer 同步追加 `^0.3.0-rc.1`，保留原范围。测试通过正常 CLI 安装，不需要版本豁免。

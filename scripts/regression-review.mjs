@@ -123,6 +123,60 @@ await test('nested backup roots stay out of full, typed, encrypted archives and 
   assert.equal((await readZipEntry(exp.path, 'skills/backuZZ/keep.txt')).toString(), 'keep me');
 });
 
+await test('workspace ZIP classification isolates the registry from unrelated storage', async () => {
+  const src = await setup();
+  const dst = await setup();
+  const external = `${src.dir}/not-in-dsh-home`;
+  await fs.mkdir(external);
+  await fs.writeFile(`${external}/project-marker.txt`, 'external file');
+  const registry = JSON.stringify({ version: 3, environments: { byId: {
+    test: { resources: [{ kind: 'dir', path: external }, { kind: 'dir', path: `${external}/missing` }] },
+  } } });
+  const files = {
+    'storages/workspace.json': registry,
+    'storages/schedule.json': 'synthetic schedule',
+    'storages/workspace.json.bak': 'must remain Other',
+    'storages/nested/workspace.json': 'must remain Other',
+    'workspaces/legacy.json': 'legacy workspace',
+  };
+  for (const [rel, data] of Object.entries(files)) {
+    await fs.mkdir(path.dirname(`${src.dsh}/${rel}`), { recursive: true });
+    await fs.writeFile(`${src.dsh}/${rel}`, data);
+  }
+  const exp = await src.panel.exportConfig({});
+  assert.equal(exp.ok, true, exp.summary);
+  assert.equal(exp.manifest.sections.find(({ key }) => key === 'workspaces')?.files, 2);
+  await assert.rejects(readZipEntry(exp.path, 'project-marker.txt'), /没有条目/);
+
+  // The old manifest described the registry as Other. Preview and apply must
+  // classify from the actual ZIP entries, not that historical aggregate.
+  const oldZip = `${src.root}/legacy-workspace-export.zip`;
+  await buildZip(oldZip, [
+    { name: 'manifest.json', data: Buffer.from(JSON.stringify({
+      format: 'dsh-config-export', version: 1,
+      sections: [{ key: 'workspaces', files: 1 }, { key: 'other', files: 4 }],
+    })) },
+    ...Object.entries(files).map(([name, data]) => ({ name, data: Buffer.from(data) })),
+  ]);
+  for (const sourcePath of [exp.path, oldZip]) {
+    const prev = await dst.panel.importPreview({ sourcePath });
+    assert.equal(prev.ok, true, prev.summary);
+    assert.equal(prev.sections.find(({ key }) => key === 'workspaces')?.files, 2);
+    assert.ok(prev.sections.find(({ key }) => key === 'other')?.files >= 3);
+  }
+  const other = await dst.panel.importApply({ sourcePath: oldZip, sections: ['other'] });
+  assert.equal(other.ok, true, other.summary);
+  assert.equal(other.applied, 3);
+  assert.equal(await exists(`${dst.dsh}/storages/workspace.json`), false);
+  assert.equal(await fs.readFile(`${dst.dsh}/storages/schedule.json`, 'utf8'), files['storages/schedule.json']);
+  const workspace = await dst.panel.importApply({ sourcePath: exp.path, sections: ['workspaces'] });
+  assert.equal(workspace.ok, true, workspace.summary);
+  assert.equal(workspace.applied, 2);
+  assert.equal(await fs.readFile(`${dst.dsh}/storages/workspace.json`, 'utf8'), registry);
+  assert.equal(await fs.readFile(`${dst.dsh}/workspaces/legacy.json`, 'utf8'), 'legacy workspace');
+  assert.equal(await exists(`${external}/missing`), false);
+});
+
 await test('symlink aliases cannot hide a nested destination from archive exclusion', async () => {
   const t = await setup((t) => ({ destination: `${t.home}/backup-alias` }));
   await fs.mkdir(`${t.dsh}/nested-backups`, { recursive: true });

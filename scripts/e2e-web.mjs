@@ -103,7 +103,7 @@ try {
   fs.writeFileSync(patch, `- id: webserver\n  config:\n    host: 127.0.0.1\n    port: ${port}\n- id: dsh-backup\n  config:\n    destination: ${JSON.stringify(destination)}\n`);
   fs.mkdirSync(path.join(home, 'skills'), { recursive: true });
   fs.writeFileSync(path.join(home, 'skills', 'web-smoke.txt'), 'synthetic browser backup fixture\n');
-  const fixtures = host.version.startsWith('0.3.0-rc.') ? createSessionFixtures(home) : [];
+  const fixtures = /^0\.[34]\.0-rc\./.test(host.version) ? createSessionFixtures(home) : [];
   const token = await startHost();
   browser = await chromium.launch({
     ...(process.env.DSH_E2E_CHROMIUM ? { executablePath: process.env.DSH_E2E_CHROMIUM } : {}),
@@ -134,6 +134,13 @@ try {
     decodeURIComponent(resource.url).includes(`${pkg.name}/client.js`) && resource.status === 200));
   const openPanel = async () => {
     await page.getByRole('button', { name: label('Plugins', '插件'), exact: true }).click();
+    // 0.4 moves the enable action from the list to the selected plugin detail.
+    if (surface === 'plugins' && /^0\.4\./.test(host.version)) {
+      const row = page.locator('[data-plugin-package="@xiaoyuyu6420/dsh-backup"]');
+      await row.getByRole('button').click();
+      check('installed plugin is enabled', await row.getAttribute('data-enabled') === 'true');
+      return;
+    }
     const enabled = page.getByRole('switch', { name: `${label('Enable', '启用')} ${pkg.name}`, exact: true });
     await enabled.waitFor();
     if (surface === 'legacy') {
@@ -344,15 +351,16 @@ try {
     const status = await rpc('status');
     check('restore history also survives a DSH restart', status.body.result?.value?.receipts?.restore?.name === archive
       && status.body.result?.value?.receipts?.restore?.state === 'written');
+    const method = /^0\.4\./.test(host.version) ? 'session/events' : 'session/page';
     for (const session of fixtures) {
-      const result = await page.evaluate(async ({ id, marker }) => {
-        const response = await fetch('/api/session/page', {
+      const result = await page.evaluate(async ({ id, marker, method }) => {
+        const response = await fetch('/api/' + method, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ type: 'client-request', rpcId: crypto.randomUUID(),
-            method: 'session/page', payload: { args: { request: { address: { kind: 'session', sessionId: id } } } } }),
+            method, payload: { args: { request: { address: { kind: 'session', sessionId: id } } } } }),
         });
         return response.ok && (await response.text()).includes(marker);
-      }, { id: session.id, marker: session.marker });
+      }, { id: session.id, marker: session.marker, method });
       check('DSH read restored session after restart: ' + session.id, result);
     }
   }

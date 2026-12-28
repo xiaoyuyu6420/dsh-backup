@@ -24,6 +24,8 @@ dsh plugin --profile web add @xiaoyuyu6420/dsh-backup
 
 **使用 DSH 0.3 RC？** 需要 dsh-backup **0.15.0 或更新的兼容版本**；0.14.8 会被宿主拒装。先在 [npm](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-backup) 看已发布版本，再核对[兼容性](docs/compatibility.md)。GitHub Releases 的版本可能落后于 npm。
 
+**准备升到 DSH 0.4.0-rc.1？** 已发布的 dsh-backup 0.15.1 不兼容。升级后的 DSH 即使能打开，也会跳过旧版备份插件，定时备份不会运行。请在**启动新版前**，用受支持的旧版 DSH 新建并校验一份备份，最好再做一次隔离恢复验证。
+
 ## 出问题时怎么做
 
 | 遇到的事 | 下一步 |
