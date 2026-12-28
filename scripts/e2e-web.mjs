@@ -323,7 +323,21 @@ try {
   check('explicit confirmation restores the archive', restore?.ok === true && restore.value?.ok === true);
   check('restored file has the archived content', fs.readFileSync(fixture, 'utf8') === 'synthetic browser backup fixture\n');
   const written = overview.getByText(label('Files restored; reopen not yet tested', '文件已写回，尚未重启验证'), { exact: true });
+  // This fixture is isolated. Record the active backup folder and the receipt
+  // separately so a host reconfiguration cannot be mistaken for a write error.
+  async function captureRestoreReceipt(phase) {
+    const value = (await rpc('status')).body.result?.value;
+    const card = overview.locator('[data-dsb-restore-receipt]');
+    report.restoreReceipts ??= {};
+    report.restoreReceipts[phase] = {
+      destination: value?.destination ?? null,
+      receipt: value?.receipts?.restore ?? null,
+      card: (await card.allTextContents())[0] ?? null,
+    };
+  }
+  await captureRestoreReceipt('afterRestore');
   await written.waitFor();
+  check('the restore receipt is visible before a page reload', await written.isVisible());
   // The archive intentionally excludes node_modules. Keep the test installation
   // staged by this same run; test recovery of the data, not a dependency reinstall.
   const profile = path.join(home, 'profiles', 'web');
@@ -336,6 +350,7 @@ try {
   }
   await page.reload();
   await openPanel();
+  await captureRestoreReceipt('afterReload');
   await written.waitFor();
   check('a fresh page retains the restore record without claiming a session reopen', await written.isVisible());
   await overview.screenshot({ path: path.join(dir, 'overview-restored.png') });
