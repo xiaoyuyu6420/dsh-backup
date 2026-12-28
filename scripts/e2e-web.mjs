@@ -354,6 +354,23 @@ try {
   await captureRestoreReceipt('afterReload');
   await written.waitFor();
   check('a fresh page retains the restore record without claiming a session reopen', await written.isVisible());
+  // Model a single early host snapshot during a new mount. Reading back
+  // through the actual RPC on subsequent calls must correct the mounted UI.
+  const statusPath = '**/api/backupPanel/status';
+  let simulatedEarlyStatus = false;
+  await page.route(statusPath, async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    assert.equal(body.result?.value?.receipts?.restore?.name, archive);
+    body.result.value.receipts.restore = null;
+    simulatedEarlyStatus = true;
+    await route.fulfill({ response, json: body });
+  }, { times: 1 });
+  await page.reload();
+  await openPanel();
+  await written.waitFor();
+  check('mounted overview re-reads a temporarily missing restore receipt',
+    simulatedEarlyStatus && await written.isVisible());
   await overview.screenshot({ path: path.join(dir, 'overview-restored.png') });
   if (captureAll) await overview.screenshot({ path: path.join(dir, 'ui-06-restored.png') });
 

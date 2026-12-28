@@ -152,18 +152,34 @@ export function BackupTab({ panel, t }) {
 
   useEffect(() => {
     let current = true;
+    let timer;
     setFailed(false);
+    // A cold browser mount may query during host reconfiguration after a
+    // restore. An empty receipt is not a permanent answer in that window.
+    // Re-read the complete snapshot, never merge receipts across destinations.
+    const recheckEmptyRestore = (delay) => {
+      timer = setTimeout(async () => {
+        if (!current) return;
+        try {
+          const snapshot = await panel.status();
+          if (!current) return;
+          setSnap(snapshot);
+          if (!snapshot.receipts?.restore && delay === 500) recheckEmptyRestore(1200);
+        } catch { /* keep the last successful snapshot */ }
+      }, delay);
+    };
     void Promise.all([panel.status(), panel.githubStatus()]).then(
       ([snapshot, gh]) => {
         if (current) {
           setSnap(snapshot);
           setGithub(gh);
           if (gh.repoRaw !== null) setRepoInput(gh.repoRaw);
+          if (request === 0 && !snapshot.receipts?.restore) recheckEmptyRestore(500);
         }
       },
       () => { if (current) { setFailed(true); setSnap(null); } },
     );
-    return () => { current = false; };
+    return () => { current = false; clearTimeout(timer); };
   }, [panel, request]);
 
   // About 环境信息（非致命：老宿主没有 about() 时静默跳过）
