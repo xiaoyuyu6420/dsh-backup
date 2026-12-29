@@ -761,35 +761,28 @@ async function main() {
     }
 
 
-  // 原子写：测试注入的 auto.json 与前序用例仍在跑的 saveAutoState(rename)
-  // 竞争时，非原子 writeFile 会被 truncate+write 交错出空文件（CI 实测 flaky）
-  const atomicWriteJson = async (p, obj) => {
-    const tmp = `${p}.${Math.random().toString(36).slice(2)}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(obj));
-    await fs.rename(tmp, p);
-  };
-
     console.log('14) F2 — lastAutoAt 未来日期被拒（不静默失效）');
     {
-      // 写入未来日期 lastAutoAt（auto 已开启 hours=2 的场景下注入）
-      const future = '2525-01-01T00:00:00.000Z';
-      await atomicWriteJson(`${root}/auto.json`, { hours: 2, lastAutoAt: future, github: {} });
-      const mockF2 = makeCtx({ home, dsh });
-      plugin(mockF2.ctx, config);
-      await new Promise((r) => setTimeout(r, 50));
-      // 未来日期必须被拒 → 视为无锚点 → 从 now 起算，delay 应在 0 ~ 2h 之间，而非 500 年
-      const delayMs = mockF2.timeouts[0]?.ms ?? -1;
-      ok(delayMs >= 0 && delayMs <= 2 * 3600 * 1000, `未来日期被拒，delay 合理（${Math.round((delayMs) / 1000)}s，期望 ≤7200s）`);
-      const stF = await mockF2.handler('auto status');
+      // Isolate both anchors from earlier archive timestamps and pending
+      // auto.json writes. Wait for registration, never fire a real backup.
+      const bootWithAnchor = async lastAutoAt => {
+        const destination = await fs.mkdtemp(path.join(home, 'auto-anchor-'));
+        await fs.writeFile(path.join(destination, 'auto.json'), JSON.stringify({ hours: 2, lastAutoAt, github: {} }));
+        const mock = makeCtx({ home, dsh });
+        plugin(mock.ctx, { ...config, destination });
+        const deadline = Date.now() + 5000;
+        while (!mock.timeouts.length && Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        if (!mock.timeouts.length) throw new Error('Auto backup did not register a timer after loading auto.json');
+        return { mock, delay: mock.timeouts[0].ms };
+      };
+      const future = await bootWithAnchor('2525-01-01T00:00:00.000Z');
+      ok(future.delay === BOOT_GRACE_MS, `未来日期被拒，按启动宽限补跑（${future.delay}ms）`);
+      const stF = await future.mock.handler('auto status');
       ok(stF.text.includes('每 2 小时'), `auto 状态正常: ${stF.text.replace(/\n/g, ' ').slice(0, 60)}`);
-      // 损坏的旧 auto.json（合法过去日期）仍能续跑
-      const past = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
-      await atomicWriteJson(`${root}/auto.json`, { hours: 2, lastAutoAt: past, github: {} });
-      const mockF3 = makeCtx({ home, dsh });
-      plugin(mockF3.ctx, config);
-      await new Promise((r) => setTimeout(r, 50));
-      const delayPast = mockF3.timeouts[0]?.ms ?? -1;
-      ok(delayPast >= 0 && delayPast <= 2 * 3600 * 1000, `过去合法 lastAutoAt 触发 catch-up（${Math.round(delayPast / 1000)}s）`);
+      const past = await bootWithAnchor(new Date(Date.now() - 3 * 3600 * 1000).toISOString());
+      ok(past.delay === BOOT_GRACE_MS, `过去合法 lastAutoAt 触发 catch-up（${past.delay}ms）`);
     }
 
     console.log('15) F3 — 恢复前快照隔离（不进 list / latest 不误选 / 旧快照清理）');
