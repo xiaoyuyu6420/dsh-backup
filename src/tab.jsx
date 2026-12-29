@@ -90,8 +90,14 @@ export function BackupTab({ panel, t }) {
   // 更新感知（A）：checkUpdate 的结构化结果（null=尚未检查）
   const [update, setUpdate] = useState(null);
   const [settingsDirty, setSettingsDirty] = useState(false);
-  const [settingsStatus, setSettingsStatus] = useState(''); // '' | 'saving' | 'saved' | 'error'
+  const [settingsStatus, setSettingsStatus] = useState(''); // '' | 'saving' | 'saved' | 'reset' | 'error'
   const [settingsMsg, setSettingsMsg] = useState('');
+  // An earlier save must not clear a later success, pending save or error.
+  useEffect(() => {
+    if (settingsStatus !== 'saved' && settingsStatus !== 'reset') return;
+    const timer = setTimeout(() => setSettingsStatus(''), settingsStatus === 'reset' ? 2000 : 4000);
+    return () => clearTimeout(timer);
+  }, [settingsStatus]);
   // 当前 Tab：backup | restore | settings
   const [tab, setTab] = useState('backup');
   // P2：加密口令（仅内存态，绝不落盘）+ 导出/导入
@@ -99,6 +105,22 @@ export function BackupTab({ panel, t }) {
   const [importPath, setImportPath] = useState('');
   const [importPassword, setImportPassword] = useState('');
   const [importPlan, setImportPlan] = useState(null);
+  const [sections, setSections] = useState([]);
+  const [overwrites, setOverwrites] = useState(new Set());
+  const resetImport = () => {
+    setImportPlan(null);
+    setSections([]);
+    setOverwrites(new Set());
+    setBanner(null);
+  };
+  const chooseSection = (section, selected) => {
+    setSections(keys => selected ? [...keys, section.key] : keys.filter(k => k !== section.key));
+    if (!selected) setOverwrites(current => {
+      const next = new Set(current);
+      for (const conflict of section.conflicts ?? []) next.delete(conflict.name);
+      return next;
+    });
+  };
   const [exportResult, setExportResult] = useState(null);
   const [disk, setDisk] = useState(null);
   const [about, setAbout] = useState(null);
@@ -152,18 +174,34 @@ export function BackupTab({ panel, t }) {
 
   useEffect(() => {
     let current = true;
+    let timer;
     setFailed(false);
+    // A cold browser mount may query during host reconfiguration after a
+    // restore. An empty receipt is not a permanent answer in that window.
+    // Re-read the complete snapshot, never merge receipts across destinations.
+    const recheckEmptyRestore = (delay) => {
+      timer = setTimeout(async () => {
+        if (!current) return;
+        try {
+          const snapshot = await panel.status();
+          if (!current) return;
+          setSnap(snapshot);
+          if (!snapshot.receipts?.restore && delay === 500) recheckEmptyRestore(1200);
+        } catch { /* keep the last successful snapshot */ }
+      }, delay);
+    };
     void Promise.all([panel.status(), panel.githubStatus()]).then(
       ([snapshot, gh]) => {
         if (current) {
           setSnap(snapshot);
           setGithub(gh);
           if (gh.repoRaw !== null) setRepoInput(gh.repoRaw);
+          if (request === 0 && !snapshot.receipts?.restore) recheckEmptyRestore(500);
         }
       },
       () => { if (current) { setFailed(true); setSnap(null); } },
     );
-    return () => { current = false; };
+    return () => { current = false; clearTimeout(timer); };
   }, [panel, request]);
 
   // About 环境信息（非致命：老宿主没有 about() 时静默跳过）
@@ -244,13 +282,18 @@ export function BackupTab({ panel, t }) {
     const path = importPath.trim();
     if (!path) return;
     setBusy('import-preview');
-    setImportPlan(null);
+    resetImport();
     try {
       const opts = { sourcePath: path };
-      if (importPassword.trim()) opts.password = importPassword.trim();
+      if (importPassword) opts.password = importPassword;
       const r = await panel.importPreview(opts);
-      setBanner({ ok: r.ok !== false, text: r.summary || '' });
-      if (r.ok !== false) setImportPlan(r);
+      if (!r.ok || !r.previewIdentity) {
+        setBanner({ ok: false, text: r.ok ? t('importRefresh') : r.summary || t('error') });
+        return;
+      }
+      setImportPlan({ ...r, sourcePath: path });
+      setSections((r.sections ?? []).filter(s => s.key !== 'credentials').map(s => s.key));
+      setBanner({ ok: true, text: r.summary || '' });
     } catch (err) {
       setBanner({ ok: false, text: String(err && err.message ? err.message : err) });
     } finally {
@@ -258,21 +301,23 @@ export function BackupTab({ panel, t }) {
     }
   };
 
-  // P2：导入应用（先自动快照，冲突默认保留现有，失败自动回滚）
   const doImportApply = async () => {
-    const path = importPath.trim();
-    if (!path) return;
+    if (!importPlan?.previewIdentity || importPlan.sourcePath !== importPath.trim() || !sections.length) return;
     setBusy('import-apply');
     try {
-      const opts = { sourcePath: path, decisions: {} };
-      if (importPassword.trim()) opts.password = importPassword.trim();
+      const opts = {
+        sourcePath: importPlan.sourcePath, previewIdentity: importPlan.previewIdentity, sections,
+        decisions: Object.fromEntries([...overwrites].map(name => [name, 'overwrite'])),
+      };
+      if (importPassword) opts.password = importPassword;
       const r = await panel.importApply(opts);
       setBanner({ ok: r.ok !== false, text: r.summary || '' });
-      setImportPlan(null);
-      setImportPassword('');
+      if (r.ok) reload();
     } catch (err) {
       setBanner({ ok: false, text: String(err && err.message ? err.message : err) });
     } finally {
+      setImportPlan(null);
+      setImportPassword('');
       setBusy('');
     }
   };
@@ -619,6 +664,11 @@ export function BackupTab({ panel, t }) {
         }),
       });
       const data = await res.json();
+      if (data.error === 'plugin-files-missing') {
+        setSettingsStatus('error');
+        setSettingsMsg(t('settingsMissingPlugin'));
+        return;
+      }
       if (res.status === 409) {
         // 冲突：reload 会触发 useEffect 重新 fetch settings，更新 revision + inputs
         setSettingsStatus('error');
@@ -645,7 +695,6 @@ export function BackupTab({ panel, t }) {
         setBanner(null);
         reload();
       }
-      setTimeout(() => setSettingsStatus(''), 4000);
     } catch {
       setSettingsStatus('error');
       setSettingsMsg(t('settingsSaveError'));
@@ -663,6 +712,11 @@ export function BackupTab({ panel, t }) {
         body: JSON.stringify({ reset: true, revision: settingsRevision }),
       });
       const data = await res.json();
+      if (data.error === 'plugin-files-missing') {
+        setSettingsStatus('error');
+        setSettingsMsg(t('settingsMissingPlugin'));
+        return;
+      }
       if (res.status === 409) {
         setSettingsStatus('error');
         setSettingsMsg(t('settingsConflict'));
@@ -681,9 +735,8 @@ export function BackupTab({ panel, t }) {
         setBanner(null);
         reload();
       }
-      setSettingsStatus('saved');
+      setSettingsStatus('reset');
       setSettingsMsg('');
-      setTimeout(() => setSettingsStatus(''), 2000);
     } catch {
       setSettingsStatus('error');
       setSettingsMsg(t('settingsSaveError'));
@@ -782,12 +835,12 @@ export function BackupTab({ panel, t }) {
   const typedRow = (b) => (
     <li className="dsb-item" key={b.name}>
       <span className="dsb-item-name" title={b.name}>{stampOf(b.name) ?? b.name}</span>
-      <span className="dsb-badge">{(b.types ?? []).join(', ') || '?'}</span>
+      <span className="dsb-badge">{(b.types ?? []).join(', ') || t('typedMissing')}</span>
       {b.encrypted && <span className="dsb-badge">{t('encryptedBackupBadge')}</span>}
       <span className="dsb-item-meta">{mb(b.size, t)}</span>
       <span className="dsb-item-actions">
         <a href={downloadHref(b.name)} download={b.name}>{t('download')}</a>
-        <button type="button" className="dsb-btn-primary" disabled={busy !== ''} onClick={() => requestRestore(b, b.types ?? [])}>
+        <button type="button" className="dsb-btn-primary" disabled={busy !== '' || !b.types?.length} onClick={() => requestRestore(b, b.types)}>
           {busy === `restore:${b.name}` ? t('busy') : t('restoreTyped')}
         </button>
         {confirmDelete === b.name ? (
@@ -1034,7 +1087,7 @@ export function BackupTab({ panel, t }) {
                       <button type="button" className="dsb-btn-secondary" disabled={!hasOverrides || settingsStatus === 'saving'} onClick={resetSettings}>
                         {t('reset')}
                       </button>
-                      {settingsStatus === 'saved' ? <span className="dsb-status-ok">{t('settingsSaved')}{settingsMsg ? ` ${settingsMsg}` : ''}</span> : null}
+                      {settingsStatus === 'saved' || settingsStatus === 'reset' ? <span className="dsb-status-ok">{t('settingsSaved')}{settingsMsg ? ` ${settingsMsg}` : ''}</span> : null}
                       {settingsStatus === 'error' ? <span className="dsb-status-error">{settingsMsg}</span> : null}
                     </div>
                     {settingsInvalid ? (
@@ -1140,13 +1193,13 @@ export function BackupTab({ panel, t }) {
                 <div className="dsb-row">
                   <label>
                     <span className="dsb-item-meta">{t('importPathLabel')}</span>
-                    <input type="text" placeholder="/path/to/dsh-config-xxx.zip" value={importPath} onChange={(e) => setImportPath(e.target.value)} style={{ width: '22em' }} />
+                    <input type="text" placeholder="/path/to/dsh-config-xxx.zip" value={importPath} disabled={busy !== ''} onChange={(e) => { resetImport(); setImportPath(e.target.value); }} style={{ width: '22em' }} />
                   </label>
                 </div>
                 <div className="dsb-row" style={{ marginTop: '8px' }}>
                   <label>
                     <span className="dsb-item-meta">{t('encryptLabel')}</span>
-                    <input type="password" autoComplete="new-password" placeholder={t('encryptPlaceholder')} value={importPassword} onChange={(e) => setImportPassword(e.target.value)} style={{ width: '16em' }} />
+                    <input type="password" autoComplete="new-password" placeholder={t('encryptPlaceholder')} value={importPassword} disabled={busy !== ''} onChange={(e) => { resetImport(); setImportPassword(e.target.value); }} style={{ width: '16em' }} />
                   </label>
                   <button type="button" className="dsb-btn-secondary" disabled={busy !== '' || !importPath.trim()} onClick={doImportPreview}>
                     {busy === 'import-preview' ? t('busy') : t('importPreview')}
@@ -1154,20 +1207,49 @@ export function BackupTab({ panel, t }) {
                 </div>
                 {importPlan ? (
                   <div className="dsb-import-plan">
-                    <p className="dsb-status">{t('importSectionsTitle').replace('{n}', String(importPlan.sections?.length ?? 0))}</p>
+                    <p className="dsb-status">{t('importSectionsTitle').replace('{n}', String(sections.length))}</p>
+                    <p className="dsb-hint">{t('importKeepHint')}</p>
+                    <button type="button" className="dsb-btn-secondary" disabled={busy !== '' || !sections.length}
+                      onClick={() => { setSections([]); setOverwrites(new Set()); }}>{t('importClear')}</button>
                     <ul className="dsb-list">
-                      {(importPlan.sections ?? []).map((s) => (
-                        <li className="dsb-item" key={s.key}>
-                          <span className="dsb-item-name">{s.label ?? s.key}</span>
-                          <span className="dsb-item-meta">{s.files ?? 0} 项</span>
-                          <span className="dsb-item-meta">{s.conflicts && s.conflicts.length ? t('importConflicts').replace('{n}', String(s.conflicts.length)) : ''}</span>
-                        </li>
-                      ))}
+                      {(importPlan.sections ?? []).map((s) => {
+                        const selected = sections.includes(s.key);
+                        const registry = s.key === 'workspaces' && s.conflicts?.some(c => c.name === 'storages/workspace.json');
+                        return (
+                          <li className="dsb-import-section" key={s.key}>
+                            <label>
+                              <input type="checkbox" checked={selected} disabled={busy !== ''} data-section={s.key}
+                                onChange={e => chooseSection(s, e.target.checked)} />
+                              {s.label ?? s.key}
+                              <span className="dsb-item-meta">{t('importFiles').replace('{n}', String(s.files ?? 0))}</span>
+                            </label>
+                            {selected && registry && <p className="dsb-hint">{t('importWorkspaceWarning')}</p>}
+                            {selected && !!s.conflicts?.length && (
+                              <details open={!!registry}>
+                                <summary>{t('importConflicts').replace('{n}', String(s.conflicts.length))}</summary>
+                                <div className="dsb-conflicts">
+                                  {s.conflicts.map(c => (
+                                    <label key={c.name}>
+                                      <input type="checkbox" checked={overwrites.has(c.name)} disabled={busy !== ''}
+                                        data-overwrite={c.name} onChange={e => {
+                                          const next = new Set(overwrites);
+                                          if (e.target.checked) next.add(c.name);
+                                          else next.delete(c.name);
+                                          setOverwrites(next);
+                                        }} />
+                                      {t('importOverwrite')} {c.name}
+                                    </label>
+                                  ))}
+                                </div>
+                              </details>
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                     {importPlan.compatibility && importPlan.compatibility.score ? <p className="dsb-hint">{t('compatScore')}: {importPlan.compatibility.score}</p> : null}
-                    <p className="dsb-hint">{t('importKeepHint')}</p>
                     <div className="dsb-row">
-                      <button type="button" className="dsb-btn-primary" disabled={busy !== ''} onClick={doImportApply}>
+                      <button type="button" className="dsb-btn-primary" disabled={busy !== '' || !sections.length} onClick={doImportApply}>
                         {busy === 'import-apply' ? t('busy') : t('importApply')}
                       </button>
                     </div>

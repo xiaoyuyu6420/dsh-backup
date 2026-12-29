@@ -573,6 +573,15 @@ const PANEL_CSS = `
   color: var(--dsw-alias-label-primary);
 }
 
+[data-dsh-backup] .dsb-import-section { padding: 8px 0; border-top: 1px solid var(--dsw-alias-border-l2); }
+[data-dsh-backup] .dsb-import-section label {
+  display: flex; gap: 8px; align-items: center; cursor: pointer; overflow-wrap: anywhere;
+}
+[data-dsh-backup] .dsb-import-section details { margin: 6px 0 0 22px; font-size: 13px; }
+[data-dsh-backup] .dsb-import-section summary { cursor: pointer; }
+[data-dsh-backup] .dsb-conflicts { max-height: 220px; overflow-y: auto; }
+[data-dsh-backup] .dsb-conflicts label { margin-top: 6px; }
+
 /* ── 导入预览计划 ─────────────────────────────────────── */
 [data-dsh-backup] .dsb-import-plan {
   display: flex;

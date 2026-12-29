@@ -26,6 +26,8 @@ jobs:
           - { os: macos-latest, dsh: 0.3.0-rc.1, surface: plugins }
           - { os: macos-latest, dsh: 0.3.0-rc.3, surface: plugins }
           - { os: macos-latest, dsh: 0.3.0-rc.4, surface: plugins }
+          - { os: ubuntu-latest, dsh: 0.4.0-rc.1, surface: plugins }
+          - { os: macos-latest, dsh: 0.4.0-rc.1, surface: plugins }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -59,7 +61,7 @@ jobs:
           if [[ "$DSH_E2E_PLUGIN_SPEC" == @xiaoyuyu6420/dsh-backup@* ]]; then
             export npm_config_minimum_release_age=0 npm_config_minimumReleaseAge=0
           fi
-          if [[ "$RUNNER_OS" == Linux && "${{ matrix.dsh }}" == 0.3.* ]]; then npm run test:host; fi
+          if [[ "$RUNNER_OS" == Linux && ( "${{ matrix.dsh }}" == 0.3.* || "${{ matrix.dsh }}" == 0.4.* ) ]]; then npm run test:host; fi
           npm run test:web
       - name: Upgrade the previously published package in place
         if: inputs.npm-spec == '' && matrix.os == 'ubuntu-latest' && matrix.dsh == '0.2.2-rc.5'

@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installSmokeStubs, makeCtx, mkTmpHome, makeTarGz, tarList, rmTemp } from './smoke.mjs';
 import { acquireLock, releaseLock, heartbeatLock } from '../lib/oplock.js';
+import { replaceMirror } from '../lib/vault.js';
 import { buildZip, readZipEntry } from '../lib/zip.js';
 import { hostInstallation } from './host-installation.mjs';
 
@@ -93,6 +94,221 @@ await test('host decoders and CLI resolve from the selected npm or pnpm installa
   }
 });
 
+await test('a non-restorable tar cannot rotate the last good backup (including encryption)', async () => {
+  if (process.platform === 'win32') return;
+  const t = await setup({ keep: 1 });
+  const good = await t.panel.backup();
+  await fs.mkdir(t.dsh + '/skills/real', { recursive: true });
+  await fs.symlink('real', t.dsh + '/skills/link');
+  for (const password of [undefined, 'fixture-only']) {
+    await assert.rejects(t.panel.backup(1, undefined, password), /不安全条目|符号链接/);
+    assert.deepEqual((await t.panel.status()).backups.map(b => b.name), [path.basename(good.path)]);
+    assert.equal((await t.panel.restore(path.basename(good.path), true)).ok, true);
+  }
+});
+
+await test('missing or broken typed metadata never selects full replacement', async () => {
+  const t = await setup();
+  const b = await t.panel.backup(1, ['sessions']);
+  const name = path.basename(b.path);
+  const file = b.path + '.meta.json';
+  const planned = await t.panel.restore(name, true, ['sessions']);
+  assert.equal(planned.merge, true);
+  await fs.unlink(file);
+  for (const bad of [null, '{', '{"types":[]}', '{"types":["unknown"]}', '{"types":"sessions"}']) {
+    if (bad !== null) await fs.writeFile(file, bad);
+    const row = (await t.panel.status()).typedBackups.find(x => x.name === name);
+    assert.deepEqual(row.types, []);
+    assert.equal((await t.panel.restore(name, true, row.types)).ok, false);
+    assert.equal((await t.panel.restore(name, false)).ok, false);
+    assert.equal((await t.panel.restore(name, true, ['invalid'])).ok, false);
+    assert.ok(await exists(t.dsh + '/settings.json'));
+  }
+  assert.equal((await t.panel.restore(name, true, ['sessions'])).merge, true);
+});
+
+await test('typed profiles redact nested, custom and retained secrets unless explicitly included', async () => {
+  const t = await setup({ redact: ['keys/*.key'] });
+  await fs.mkdir(t.dsh + '/profiles/web/keys', { recursive: true });
+  for (const f of ['.env', '.env.pre-merge-old', 'keys/demo.key', 'keep.txt']) {
+    await fs.writeFile(t.dsh + '/profiles/web/' + f, 'fixture');
+  }
+  for (const types of [['profiles'], ['profiles','credentials']]) {
+    const b = await t.panel.backup(2, types);
+    const files = await tarList(t.root, path.basename(b.path));
+    assert.ok(files.includes('.dsh/profiles/web/keep.txt'));
+    assert.equal(files.some(n => /\.env|demo\.key/.test(n)), false);
+    assert.equal(files.includes('.dsh/.credentials.yaml'), types.includes('credentials'));
+  }
+});
+
+await test('failed backup leaves prior vault and preserved history intact', async () => {
+  const t = await setup();
+  await fs.writeFile(t.dsh + '/.env', 'synthetic-original');
+  const b = await t.panel.backup(1);
+  await fs.mkdir(t.root + '/vault/preserved', { recursive: true });
+  await fs.writeFile(t.root + '/vault/preserved/original', 'history');
+  await fs.rename(t.dsh, t.dsh + '.offline');
+  await assert.rejects(t.panel.backup(1));
+  assert.equal(await fs.readFile(t.root + '/vault/.env','utf8'), 'synthetic-original');
+  assert.equal(await fs.readFile(t.root + '/vault/preserved/original','utf8'), 'history');
+  const r = await t.panel.restore(path.basename(b.path), false);
+  assert.equal(r.ok, true, r.summary);
+  assert.equal(await fs.readFile(t.dsh + '/.env','utf8'), 'synthetic-original');
+});
+
+await test('excluded trees stay out of the mirror, and a missing staged source keeps the previous files', async () => {
+  const t = await setup({ exclude: ['private', '.dsh/profiles/ignored'] });
+  for (const name of ['private', 'profiles/ignored', 'profiles/web']) {
+    await fs.mkdir(path.join(t.dsh, name), { recursive: true });
+    await fs.writeFile(path.join(t.dsh, name, '.env'), 'before');
+  }
+  const b = await t.panel.backup();
+  const vault = path.join(t.root, 'vault');
+  const rel = 'profiles/web/.env';
+  assert.deepEqual(JSON.parse(await fs.readFile(b.path + '.redacted.json')).files.sort(), ['.credentials.yaml', rel]);
+  assert.ok(!await exists(path.join(vault, 'private')));
+  assert.ok(!await exists(path.join(vault, 'profiles/ignored')));
+  await fs.writeFile(path.join(t.dsh, rel), 'changed');
+  await assert.rejects(replaceMirror(t.dsh, vault, [rel, 'absent.key']), /凭据源已变化/);
+  assert.equal(await fs.readFile(path.join(vault, rel), 'utf8'), 'before');
+  assert.ok(!(await fs.readdir(t.root)).some(name => name.startsWith('.vault-update-')));
+});
+
+await test('both restore paths retain local credentials when the mirror is missing', async () => {
+  for (const offline of [false, true]) {
+    const t = await setup();
+    const b = await t.panel.backup();
+    const name = path.basename(b.path);
+    await fs.rm(t.root + '/vault', { recursive: true });
+    await fs.writeFile(t.dsh + '/.credentials.yaml', 'version: 1\nkey: local-now\n');
+    await fs.mkdir(t.dsh + '/profiles/web', { recursive: true });
+    await fs.writeFile(t.dsh + '/profiles/web/.env', 'added');
+    if (offline) {
+      const r = spawnSync(process.execPath, [t.root + '/rescue.mjs', 'restore', name, '--yes', '--root', t.root],
+        { encoding: 'utf8', env: { ...process.env, DSH_HOME: t.dsh } });
+      assert.equal(r.status, 0, r.stderr);
+    } else {
+      const r = await t.panel.restore(name, false);
+      assert.equal(r.ok, true, r.summary);
+    }
+    assert.match(await fs.readFile(t.dsh + '/.credentials.yaml', 'utf8'), /local-now/);
+    assert.equal(await fs.readFile(t.dsh + '/profiles/web/.env', 'utf8'), 'added');
+  }
+});
+
+await test('restore accounts for nested, wildcard and newly added local credentials', async () => {
+  const t = await setup({ redact: ['keys/*.key'] });
+  await fs.unlink(t.dsh + '/.credentials.yaml');
+  const original = ['profiles/web/.env', 'keys/test.key'];
+  for (const rel of original) {
+    await fs.mkdir(path.dirname(t.dsh + '/' + rel), { recursive:true });
+    await fs.writeFile(t.dsh + '/' + rel, 'synthetic');
+  }
+  const b = await t.panel.backup();
+  assert.deepEqual(JSON.parse(await fs.readFile(b.path + '.redacted.json')).files.sort(), [...original].sort());
+  for (const rel of original) {
+    const v = t.root + '/vault/' + rel;
+    assert.equal(await fs.readFile(v, 'utf8'), 'synthetic');
+    if (process.platform !== 'win32') assert.equal((await fs.stat(v)).mode & 0o077, 0);
+    await fs.unlink(t.dsh + '/' + rel);
+  }
+  await fs.writeFile(t.dsh + '/.env','local-only');
+  const name = path.basename(b.path);
+  const preview = await t.panel.restore(name, true);
+  assert.match(preview.preflight.join(' '), /本机新增|保留本机/);
+  const r = await t.panel.restore(name, false, undefined, false, undefined, preview.previewIdentity);
+  assert.equal(r.ok, true, r.summary);
+  for (const rel of original) assert.equal(await fs.readFile(t.dsh + '/' + rel, 'utf8'), 'synthetic');
+  assert.equal(await fs.readFile(t.dsh + '/.env','utf8'), 'local-only');
+});
+
+await test('a host-recreated credential placeholder is replaced without writing through it', async () => {
+  const t = await setup();
+  const b = await t.panel.backup();
+  const placeholder = t.dir + '/placeholder';
+  await fs.writeFile(placeholder, 'synthetic-placeholder');
+  const spawn = t.mock.ctx.subprocess.spawn;
+  t.mock.ctx.subprocess.spawn = spec => {
+    const proc = spawn(spec);
+    if (spec.argv[1] !== '-xzf') return proc;
+    return { ...proc, done: proc.done.then(async outcome => {
+      await fs.link(placeholder, t.dsh + '/.credentials.yaml');
+      return outcome;
+    }) };
+  };
+  const r = await t.panel.restore(path.basename(b.path), false);
+  assert.equal(r.ok, true, r.summary);
+  assert.match(await fs.readFile(t.dsh + '/.credentials.yaml', 'utf8'), /synthetic-secret/);
+  assert.equal(await fs.readFile(placeholder, 'utf8'), 'synthetic-placeholder');
+});
+
+await test('both restore paths roll back settings on a vault copy failure', async () => {
+  const t = await setup();
+  await fs.writeFile(t.dsh + '/.env', 'synthetic');
+  const b = await t.panel.backup();
+  const name = path.basename(b.path);
+  await fs.writeFile(t.dsh + '/settings.json', 'live');
+  const preview = await t.panel.restore(name, true);
+  assert.ok(preview.ok);
+  await fs.unlink(t.root + '/vault/.env');
+  await fs.mkdir(t.root + '/vault/.env');
+  const r = await t.panel.restore(name, false, undefined, false, undefined, preview.previewIdentity);
+  assert.equal(r.ok, false);
+  assert.match(r.summary, /凭据|vault/);
+  assert.equal(await fs.readFile(t.dsh + '/settings.json','utf8'), 'live');
+  const rescue = spawnSync(process.execPath, [t.root + '/rescue.mjs', 'restore', name, '--yes', '--root', t.root],
+    { encoding: 'utf8', env: { ...process.env, DSH_HOME: t.dsh } });
+  assert.notEqual(rescue.status, 0);
+  assert.equal(await fs.readFile(t.dsh + '/settings.json','utf8'), 'live');
+});
+
+await test('ZIP confirmation binds bytes, selected path and conflicts to the preview', async () => {
+  const t = await setup();
+  const sourcePath = await bundle(t, { entries:[{ name:'skills/test.txt', data:Buffer.from('first') }] });
+  const other = sourcePath + '.second.zip';
+  await fs.copyFile(sourcePath, other);
+  const plan = await t.panel.importPreview({ sourcePath });
+  assert.ok(plan.previewIdentity);
+  const apply = (file) => t.panel.importApply({ sourcePath:file, previewIdentity:plan.previewIdentity, sections:['skills'] });
+  assert.equal((await apply(other)).ok, false);
+  await fs.appendFile(sourcePath, 'changed');
+  assert.equal((await apply(sourcePath)).ok, false);
+  assert.equal(await exists(t.dsh + '/skills/test.txt'), false);
+  await fs.copyFile(other, sourcePath);
+  await fs.mkdir(t.dsh + '/skills', {recursive:true});
+  await fs.writeFile(t.dsh + '/skills/test.txt', 'new local');
+  assert.equal((await apply(sourcePath)).ok, false);
+  const next = await t.panel.importPreview({ sourcePath });
+  const r = await t.panel.importApply({ sourcePath, previewIdentity:next.previewIdentity, sections:['skills'], decisions:{'skills/test.txt':'overwrite'} });
+  assert.equal(r.ok, true, r.summary);
+  assert.equal(await fs.readFile(t.dsh + '/skills/test.txt','utf8'), 'first');
+});
+
+await test('a ZIP destination created during snapshot is never overwritten or removed', async () => {
+  const t = await setup();
+  const name = 'skills/appeared.txt';
+  const sourcePath = await bundle(t, { entries: [{ name, data: Buffer.from('archive') }] });
+  const plan = await t.panel.importPreview({ sourcePath });
+  assert.ok(plan.previewIdentity);
+  const spawn = t.mock.ctx.subprocess.spawn;
+  let injected = false;
+  t.mock.ctx.subprocess.spawn = spec => {
+    const proc = spawn(spec);
+    if (injected || spec.argv[1] !== '-tvzf' || !spec.argv[2]?.startsWith('dsh-pre-import-')) return proc;
+    injected = true;
+    return { ...proc, done: proc.done.then(async outcome => {
+      await fs.mkdir(t.dsh + '/skills', { recursive: true });
+      await fs.writeFile(path.join(t.dsh, name), 'live', { flag: 'wx' });
+      return outcome;
+    }) };
+  };
+  const r = await t.panel.importApply({ sourcePath, sections: ['skills'], previewIdentity: plan.previewIdentity });
+  assert.equal(injected, true);
+  assert.equal(r.ok, false);
+  assert.equal(await fs.readFile(path.join(t.dsh, name), 'utf8'), 'live');
+});
+
 await test('nested backup roots stay out of full, typed, encrypted archives and ZIP exports', async () => {
   // Literal glob characters must not broaden the exclusion to neighbouring data.
   const t = await setup((t) => ({ destination: `${t.dsh}/skills/back[ups]*?` }));
@@ -121,6 +337,60 @@ await test('nested backup roots stay out of full, typed, encrypted archives and 
   assert.equal(exp.ok, true, exp.summary);
   await assert.rejects(readZipEntry(exp.path, 'skills/back[ups]*?/vault/preserved/private.txt'), /没有条目/);
   assert.equal((await readZipEntry(exp.path, 'skills/backuZZ/keep.txt')).toString(), 'keep me');
+});
+
+await test('workspace ZIP classification isolates the registry from unrelated storage', async () => {
+  const src = await setup();
+  const dst = await setup();
+  const external = `${src.dir}/not-in-dsh-home`;
+  await fs.mkdir(external);
+  await fs.writeFile(`${external}/project-marker.txt`, 'external file');
+  const registry = JSON.stringify({ version: 3, environments: { byId: {
+    test: { resources: [{ kind: 'dir', path: external }, { kind: 'dir', path: `${external}/missing` }] },
+  } } });
+  const files = {
+    'storages/workspace.json': registry,
+    'storages/schedule.json': 'synthetic schedule',
+    'storages/workspace.json.bak': 'must remain Other',
+    'storages/nested/workspace.json': 'must remain Other',
+    'workspaces/legacy.json': 'legacy workspace',
+  };
+  for (const [rel, data] of Object.entries(files)) {
+    await fs.mkdir(path.dirname(`${src.dsh}/${rel}`), { recursive: true });
+    await fs.writeFile(`${src.dsh}/${rel}`, data);
+  }
+  const exp = await src.panel.exportConfig({});
+  assert.equal(exp.ok, true, exp.summary);
+  assert.equal(exp.manifest.sections.find(({ key }) => key === 'workspaces')?.files, 2);
+  await assert.rejects(readZipEntry(exp.path, 'project-marker.txt'), /没有条目/);
+
+  // The old manifest described the registry as Other. Preview and apply must
+  // classify from the actual ZIP entries, not that historical aggregate.
+  const oldZip = `${src.root}/legacy-workspace-export.zip`;
+  await buildZip(oldZip, [
+    { name: 'manifest.json', data: Buffer.from(JSON.stringify({
+      format: 'dsh-config-export', version: 1,
+      sections: [{ key: 'workspaces', files: 1 }, { key: 'other', files: 4 }],
+    })) },
+    ...Object.entries(files).map(([name, data]) => ({ name, data: Buffer.from(data) })),
+  ]);
+  for (const sourcePath of [exp.path, oldZip]) {
+    const prev = await dst.panel.importPreview({ sourcePath });
+    assert.equal(prev.ok, true, prev.summary);
+    assert.equal(prev.sections.find(({ key }) => key === 'workspaces')?.files, 2);
+    assert.ok(prev.sections.find(({ key }) => key === 'other')?.files >= 3);
+  }
+  const other = await dst.panel.importApply({ sourcePath: oldZip, sections: ['other'] });
+  assert.equal(other.ok, true, other.summary);
+  assert.equal(other.applied, 3);
+  assert.equal(await exists(`${dst.dsh}/storages/workspace.json`), false);
+  assert.equal(await fs.readFile(`${dst.dsh}/storages/schedule.json`, 'utf8'), files['storages/schedule.json']);
+  const workspace = await dst.panel.importApply({ sourcePath: exp.path, sections: ['workspaces'] });
+  assert.equal(workspace.ok, true, workspace.summary);
+  assert.equal(workspace.applied, 2);
+  assert.equal(await fs.readFile(`${dst.dsh}/storages/workspace.json`, 'utf8'), registry);
+  assert.equal(await fs.readFile(`${dst.dsh}/workspaces/legacy.json`, 'utf8'), 'legacy workspace');
+  assert.equal(await exists(`${external}/missing`), false);
 });
 
 await test('symlink aliases cannot hide a nested destination from archive exclusion', async () => {

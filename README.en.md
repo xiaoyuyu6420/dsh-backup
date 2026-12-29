@@ -19,6 +19,8 @@ Restart DSH. Open **Plugins → dsh-backup → Back up now**, or run `/backup` i
 
 **Using DSH 0.3 RC?** Use dsh-backup **0.15.0 or a newer compatible build**; DSH rejects 0.14.8. Check the published version on [npm](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-backup) and the [compatibility notes](docs/compatibility.md). GitHub Releases can lag behind npm.
 
+**Moving to DSH 0.4.0-rc.1?** Back up and verify your data before starting the new host. Use dsh-backup **0.15.2** for this RC. Version 0.15.1 is incompatible.
+
 The backup covers sessions, settings, and skills inside the DSH data directory only. Back up external shared skills and project skills separately.
 
 ## When you need it

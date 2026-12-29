@@ -18,6 +18,17 @@ test('failed full restore leaves the existing DSH profile and its sessions intac
     assert.equal(tarInfo.status, 0, tarInfo.stderr || tarInfo.error?.message);
     if (process.platform === 'win32') assert.match(tarInfo.stdout, /bsdtar/i);
     const mock = makeCtx(t);
+    let transactionOpen = false;
+    let transactionCount = 0;
+    const get = mock.ctx.get;
+    mock.ctx.get = name => name === 'hmr' ? {
+      async runExclusive(action) {
+        assert.equal(transactionOpen, false);
+        transactionOpen = true;
+        transactionCount++;
+        try { return await action(); } finally { transactionOpen = false; }
+      },
+    } : get(name);
     const resolveExecutable = mock.ctx.subprocess.resolveExecutable;
     mock.ctx.subprocess.resolveExecutable = async (name) => name === 'tar' ? tar : resolveExecutable(name);
     apply(mock.ctx, { keep: 2 });
@@ -71,12 +82,15 @@ test('failed full restore leaves the existing DSH profile and its sessions intac
       await fs.rename(moved, t.dsh);
     }
     const spawn = mock.ctx.subprocess.spawn;
+    // Neither validation failure nor a stale preview can enter the HMR queue.
+    assert.equal(transactionCount, 0);
     let lateFailureCount = 0;
     let partialCreated = false;
     mock.ctx.subprocess.spawn = (spec) => {
       if (spec.argv[1] !== '-xzf' || spec.argv[2] !== selector) return spawn(spec);
       lateFailureCount++;
       const done = (async () => {
+        assert.equal(transactionOpen, true, 'HMR must wait until replacement or rollback completes');
         assert.ok((await fs.readdir(t.home)).some(n => n.startsWith('.dsh.pre-restore-')),
           'Must reach extraction with the original data moved aside');
         await fs.mkdir(t.dsh, { recursive: true });
@@ -90,6 +104,8 @@ test('failed full restore leaves the existing DSH profile and its sessions intac
       };
     };
     const rolledBack = await panel.restore(selector, false, undefined, false, undefined, preview.previewIdentity);
+    assert.equal(transactionCount, 1);
+    assert.equal(transactionOpen, false);
     assert.equal(lateFailureCount, 1);
     assert.equal(partialCreated, true, 'Must actually leave a partial file for rollback to remove');
     assert.equal(rolledBack.ok, false);

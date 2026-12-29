@@ -1,5 +1,7 @@
 # 版本记录
 
+- **0.15.2**：[加强备份轮换、凭据和恢复保护，修复 ZIP 导入并适配 DSH 0.4.0-rc.1](releases/0.15.2.md)。
+
 - **0.15.1**：[修复会话扫描边界误判与备份轮换诊断](releases/0.15.1.md)。
 
 - **0.15.0**：[中文备份总览与 DSH 0.3 RC 适配](releases/0.15.0.md)。公开版本以 [npm](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-backup) 为准。

@@ -337,17 +337,152 @@ async function main() {
         // typert 直接调用把返回值包在 result.value 里
         return json.result?.value ?? json.result;
       } catch (err) {
-        return { ok: false, raw: err.message };
+        return { ok: false, raw: err.message, causeCode: err.cause?.code };
       }
     };
 
+    const setTestDestination = async (destination) => {
+      const cur = await req(`${BASE}/dsh-backup/settings`).then((r) => r.json());
+      const saved = await req(`${BASE}/dsh-backup/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revision: cur.revision, destination }),
+      });
+      if (!saved.ok) throw new Error(`Failed to configure isolated test destination: HTTP ${saved.status}`);
+    };
+
+    // Exercise selective ZIP restore with registered native 0.4 workspaces and
+    // a paired session. Keep these synthetic project dirs outside DSH_HOME.
+    if (host.version === '0.4.0-rc.1') {
+      // Keep this fixture’s archives out of the retention test’s daily tiers.
+      await setTestDestination(path.join(userDir, 'workspace-backups'));
+      const native = async (method, request) => {
+        const res = await req(`${BASE}/api/${method}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type: 'client-request', rpcId: randomUUID(), method, payload: { args: { request } } }),
+        });
+        const json = await res.json();
+        if (!res.ok || json.type !== 'server-response' || json.result?.ok === false) {
+          throw new Error(`${method} HTTP ${res.status}: ${JSON.stringify(json).slice(0, 500)}`);
+        }
+        return json.result?.value ?? json.result;
+      };
+      const roots = ['workspace-main', 'workspace-secondary'].map(name => {
+        const dir = path.join(userDir, name);
+        fs.mkdirSync(dir);
+        return fs.realpathSync(dir);
+      });
+      const resources = roots.map(dir => ({ kind: 'dir', path: dir }));
+      const { workspace } = await native('workspace/create', { path: roots[0] });
+      const workspaceId = workspace.workspaceId;
+      const envId = workspace.defaultEnvironmentId;
+      await native('workspace/updateEnvironment', { environmentId: envId, resources });
+      const { sessionId } = await native('session/create', { workspaceId });
+      // A blank session has no persisted log yet. A local title event
+      // flushes a native header without contacting a model provider.
+      await native('session/rename', { sessionId, title: 'Workspace backup fixture' });
+      const logDir = path.join(home, 'sessions');
+      const sessionLog = (id) => {
+        const entry = fs.readdirSync(logDir, { recursive: true }).find(
+          rel => path.basename(rel) === 'session.v4.jsonl.zstd' && path.basename(path.dirname(rel)) === id);
+        if (!entry) throw new Error('No native v4 log written for the workspace fixture');
+        return path.join(logDir, entry);
+      };
+      const registry = 'storages/workspace.json';
+      const registryPath = path.join(home, registry);
+      // The logger batches writes; wait for the title event to be on disk
+      // before shutting down and appending synthetic history.
+      const findCommittedLog = async (id) => {
+        const deadline = Date.now() + 10_000;
+        let last;
+        while (Date.now() < deadline) {
+          try {
+            const file = sessionLog(id);
+            if ((await decodeWithHost(file)).events > 0) return file;
+          } catch (err) { last = err; }
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        throw new Error(`Native workspace session log did not flush: ${last?.message ?? id}`);
+      };
+      const originalLog = await findCommittedLog(sessionId);
+      await stopBoot();
+      const { events: nextSeq } = await decodeWithHost(originalLog);
+      const marker = 'workspace-e2e-restored-session';
+      const rows = [
+        { type: 'environment/change', seq: nextSeq, time: Date.now(), data: { id: envId } },
+        { type: 'user/message', seq: nextSeq + 1, time: Date.now(), surfaceOp: 'append',
+          data: { id: 'm-workspace-e2e', role: 'user', content: [{ type: 'text', text: marker }], source: { kind: 'user' } } },
+      ];
+      fs.appendFileSync(originalLog, zstdCompressSync(rows.map(r => JSON.stringify(r)).join('\n') + '\n'));
+      fs.writeFileSync(path.join(roots[0], 'workspace-project-marker.txt'), 'Must not be archived');
+      startBoot();
+      await waitBoot();
+      const address = { kind: 'session', sessionId };
+      const before = await native('session/events', { address });
+      check('0.4 source session resolves native environment and synthetic marker',
+        JSON.stringify(before).includes(marker) && JSON.stringify(before).includes(envId));
+
+      const relLog = path.relative(home, originalLog).split(path.sep).join('/');
+      const contains = (archive, suffix) => run('tar', ['-tzf', archive]).trim().split('\n')
+        .some(entry => entry === `${path.basename(home)}/${suffix}`);
+      const all = await rpc('backup');
+      const sessions = await rpc('backup', { types: ['sessions'] });
+      check('0.4 full tar has workspace registry and session; sessions-only tar has only session data',
+        all?.ok && sessions?.ok && contains(all.path, registry) && contains(all.path, relLog)
+        && contains(sessions.path, relLog) && !contains(sessions.path, registry)
+        && !run('tar', ['-tzf', all.path]).includes('workspace-project-marker.txt'));
+      const exp = await rpc('exportConfig', { options: {} });
+      check('0.4 native ZIP export names the workspace section',
+        exp?.ok && exp.manifest.sections.some(s => s.key === 'workspaces' && s.files === 1));
+      const sourcePath = exp.path;
+
+      await stopBoot();
+      fs.unlinkSync(originalLog);
+      fs.unlinkSync(registryPath);
+      fs.rmdirSync(roots[1]);
+      startBoot();
+      await waitBoot();
+      const prev = await rpc('importPreview', { options: { sourcePath } });
+      check('0.4 ZIP preview lists registry in Workspace',
+        prev?.ok && prev.sections.some(s => s.key === 'workspaces' && s.files === 1));
+      const workspaceOnly = await rpc('importApply', { options: {
+        sourcePath, sections: ['workspaces'], decisions: { [registry]: 'overwrite' },
+      } });
+      check('0.4 Workspace-only import writes registry but not session or external dirs',
+        workspaceOnly?.ok && workspaceOnly.applied === 1 && fs.existsSync(registryPath)
+        && !fs.existsSync(originalLog) && !fs.existsSync(roots[1]));
+      const sessionsOnly = await rpc('importApply', { options: { sourcePath, sections: ['sessions'] } });
+      check('0.4 Session section restores the native v4 log', sessionsOnly?.ok && fs.existsSync(originalLog));
+
+      await stopBoot();
+      startBoot();
+      await waitBoot();
+      const reopened = await native('session/events', { address });
+      const restoredRegistry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+      check('0.4 restart reopens old session and preserves workspace membership/root order',
+        JSON.stringify(reopened).includes(marker) && JSON.stringify(reopened).includes(envId)
+        && restoredRegistry.tables.workspaces[workspaceId].sessionIds.includes(sessionId)
+        && JSON.stringify(restoredRegistry.tables.environments[envId].resources) === JSON.stringify(resources));
+      const unavailable = await native('workspace/checkResources', { resources });
+      check('0.4 missing secondary root stays a reference and remains absent',
+        unavailable.unavailable.length === 1 && unavailable.unavailable[0].path === roots[1] && !fs.existsSync(roots[1]));
+      const newSession = await native('session/create', { workspaceId });
+      await native('session/rename', { sessionId: newSession.sessionId, title: 'Restored workspace cwd fixture' });
+      const newLog = await findCommittedLog(newSession.sessionId);
+      const { header: newHeader } = await decodeWithHost(newLog);
+      check('0.4 new session after restore starts in the original main directory', newHeader.cwd === roots[0]);
+      // Keep the existing doctor fixtures isolated from these additional sessions.
+      await stopBoot();
+      fs.rmSync(path.dirname(originalLog), { recursive: true, force: true });
+      fs.rmSync(path.dirname(newLog), { recursive: true, force: true });
+      fs.rmSync(registryPath, { force: true });
+      startBoot();
+      await waitBoot();
+    }
+
     // 备份目的地指进隔离 home，避免污染开发机真实的备份目录
-    const cur0 = await req(`${BASE}/dsh-backup/settings`).then((r) => r.json());
-    await req(`${BASE}/dsh-backup/settings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ revision: cur0.revision, destination: path.join(home, 'bkdest') }),
-    }).then((r) => r.json());
+    await setTestDestination(path.join(home, 'bkdest'));
 
     // 会话日志布局对齐 @deepseek-ai/dsh-session-persistence-jsonl：
     // 两份都先写健康内容 → 备份（归档持健康副本）→ 再弄坏一份现场
@@ -371,7 +506,7 @@ async function main() {
         createdAt: 1724544000000, delegationDepth: 0, isSeeded: false, parentSession: 'source', origin }) + '\n');
       fs.writeFileSync(file, bytes);
       origins.set(file, bytes);
-      if (host.version.startsWith('0.3.0-rc.') || (origin === 'side' && host.version === '0.2.3-alpha.4')) {
+      if (/^0\.[34]\.0-rc\./.test(host.version) || (origin === 'side' && host.version === '0.2.3-alpha.4')) {
         const { header } = await decodeWithHost(file);
         check('宿主严格解码 ' + origin, header.origin === origin && header.parentSession === 'source');
       }
@@ -713,15 +848,23 @@ async function main() {
       const bigRoot = path.join(home, 'aux-big');
       for (let d = 0; d < 50; d += 1) fs.mkdirSync(path.join(bigRoot, `d${String(d).padStart(2, '0')}`), { recursive: true });
       for (let i = 0; i < 20000; i += 1) {
+        // Let the HTTP client process idle socket closes while creating fixtures.
+        if (i % 200 === 0) await new Promise(resolve => setImmediate(resolve));
         fs.writeFileSync(path.join(bigRoot, `d${String(i % 50).padStart(2, '0')}`, `blob-${String(i).padStart(5, '0')}-${'a'.repeat(40)}.bin`), '');
       }
       const bkBig = await rpc('backup');
-      check('大清单夹具备份成功（#119）', bkBig?.ok === true, JSON.stringify(bkBig).slice(0, 140));
-      const bigPath = String(bkBig?.path ?? '');
-      const listBig = spawnSync('tar', ['-tvzf', bigPath], { encoding: 'utf8', maxBuffer: 128 << 20 });
-      check('该归档清单超过 1 MiB（否则本段失去意义）', (listBig.stdout || '').length > (1 << 20), `listing=${(listBig.stdout || '').length}`);
-      const rsBig = await rpc('restore', { selector: path.basename(bigPath), dryRun: true });
-      check('大清单归档 dry-run 恢复通过（#119）', rsBig?.ok === true, JSON.stringify(rsBig).slice(0, 200));
+      const bigPath = bkBig?.path;
+      const created = bkBig?.ok === true && typeof bigPath === 'string' && !!bigPath && fs.existsSync(bigPath);
+      check('大清单夹具备份成功（#119）', created, JSON.stringify(bkBig).slice(0, 140));
+      // An empty selector resolves to "latest", potentially a different archive.
+      if (created) {
+        const listBig = spawnSync('tar', ['-tvzf', bigPath], { encoding: 'utf8', maxBuffer: 128 << 20 });
+        const bytes = Buffer.byteLength(listBig.stdout || '');
+        check('该归档清单超过 1 MiB（否则本段失去意义）', listBig.status === 0 && bytes > (1 << 20), `listing=${bytes}`);
+        const rsBig = await rpc('restore', { selector: path.basename(bigPath), dryRun: true });
+        check('大清单归档 dry-run 恢复通过（#119）', rsBig?.ok === true && rsBig.dryRun === true
+          && path.resolve(rsBig.archive || '') === path.resolve(bigPath), JSON.stringify(rsBig).slice(0, 200));
+      }
     }
 
     // ---------- P2/P4：加密备份 / 会话 Rewind / 外部 agent 导入（真宿主） ----------

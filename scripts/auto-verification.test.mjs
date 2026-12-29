@@ -31,6 +31,9 @@ for (const failure of ['ciphertext', 'metadata']) test(`failed readback (${failu
   apply(first.ctx, { keep: 1 });
   const original = await first.services.find(s => s.name === 'backupPanel').backup();
   const oldBytes = await fs.readFile(original.path);
+  const mirror = path.join(env.root, 'vault', '.credentials.yaml');
+  const prior = await fs.readFile(mirror);
+  await fs.writeFile(path.join(env.dsh, '.credentials.yaml'), 'version: 1\nkey: changed\n');
   const oldFiles = (await fs.readdir(env.root)).filter(name => /^dsh-/.test(name)).sort();
 
   const mock = makeCtx({ ...env, env: { DSH_BACKUP_GITHUB_TOKEN: 'synthetic' } });
@@ -71,6 +74,7 @@ for (const failure of ['ciphertext', 'metadata']) test(`failed readback (${failu
   assert.equal(gitCalls, 0);
   assert.deepEqual((await fs.readdir(env.root)).filter(name => /^dsh-/.test(name)).sort(), oldFiles);
   assert.deepEqual(await fs.readFile(original.path), oldBytes);
+  assert.deepEqual(await fs.readFile(mirror), prior);
   const status = await panel.status();
   assert.equal(status.backups[0].name, path.basename(original.path));
   assert.equal(status.receipts.verification?.source, 'auto');

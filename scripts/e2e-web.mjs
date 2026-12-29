@@ -14,6 +14,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createSessionFixtures } from './fixtures/web-session-fixtures.mjs';
 import { hostInstallation } from './host-installation.mjs';
+import { testWorkspaceImport } from './fixtures/web-workspace-import.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.join(repo, 'package.json')));
@@ -103,7 +104,7 @@ try {
   fs.writeFileSync(patch, `- id: webserver\n  config:\n    host: 127.0.0.1\n    port: ${port}\n- id: dsh-backup\n  config:\n    destination: ${JSON.stringify(destination)}\n`);
   fs.mkdirSync(path.join(home, 'skills'), { recursive: true });
   fs.writeFileSync(path.join(home, 'skills', 'web-smoke.txt'), 'synthetic browser backup fixture\n');
-  const fixtures = host.version.startsWith('0.3.0-rc.') ? createSessionFixtures(home) : [];
+  const fixtures = /^0\.[34]\.0-rc\./.test(host.version) ? createSessionFixtures(home) : [];
   const token = await startHost();
   browser = await chromium.launch({
     ...(process.env.DSH_E2E_CHROMIUM ? { executablePath: process.env.DSH_E2E_CHROMIUM } : {}),
@@ -134,6 +135,13 @@ try {
     decodeURIComponent(resource.url).includes(`${pkg.name}/client.js`) && resource.status === 200));
   const openPanel = async () => {
     await page.getByRole('button', { name: label('Plugins', '插件'), exact: true }).click();
+    // 0.4 moves the enable action from the list to the selected plugin detail.
+    if (surface === 'plugins' && /^0\.4\./.test(host.version)) {
+      const row = page.locator('[data-plugin-package="@xiaoyuyu6420/dsh-backup"]');
+      await row.getByRole('button').click();
+      check('installed plugin is enabled', await row.getAttribute('data-enabled') === 'true');
+      return;
+    }
     const enabled = page.getByRole('switch', { name: `${label('Enable', '启用')} ${pkg.name}`, exact: true });
     await enabled.waitFor();
     if (surface === 'legacy') {
@@ -260,6 +268,14 @@ try {
     has: page.getByRole('heading', { name: label('Backup settings', '备份设置'), exact: true }),
   });
   const saveSettings = settingsCard.getByRole('button', { name: label('Save', '保存'), exact: true });
+  const savedNotice = settingsCard.getByText(zh ? /^已保存，立即生效/ : /^Saved/).first();
+  const checkNotice = /^0\.4\./.test(host.version);
+  if (checkNotice) {
+    // Two real saves, three browser seconds apart. Keep the DSH clock real.
+    const now = new Date();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(new Date(now.getTime() + 2000));
+  }
   const switchDestination = async (dir) => {
     await settingsTab.click();
     await destinationInput.fill(dir);
@@ -269,7 +285,7 @@ try {
     ]);
     assert.ok(saved.ok(), 'Destination settings save: HTTP ' + saved.status() + ' ' + (await saved.text()));
     check('destination settings save succeeds', true);
-    await settingsCard.getByText(zh ? /^已保存，立即生效/ : /^Saved/, { exact: false }).first().waitFor();
+    await savedNotice.waitFor();
     await backupTab.click();
     await overview.locator('.dsb-overview-destination dd').filter({ hasText: dir }).waitFor();
   };
@@ -277,9 +293,21 @@ try {
   check('new backup folder never shows verification or restore history from the old folder',
     await state('empty').isVisible() &&
     (await overview.locator('[data-dsb-restore-receipt]').innerText()) === label('Not run', '未执行'));
+  if (checkNotice) await page.clock.fastForward(3000);
   await switchDestination(destination);
   await state('verified').waitFor();
   check('switching back shows the original verification without refreshing the page', await state('verified').isVisible());
+  if (checkNotice) {
+    await settingsTab.click();
+    await page.clock.fastForward(1100);
+    await page.clock.runFor(32);
+    check('the first save deadline does not dismiss the second confirmation', await savedNotice.isVisible());
+    await page.clock.fastForward(3000);
+    await savedNotice.waitFor({ state: 'hidden' });
+    check('the second confirmation expires on its own deadline', true);
+    await page.clock.resume();
+    await backupTab.click();
+  }
 
   if (captureAll) {
     const restoreTab = panel.getByRole('tab', { name: label('Restore', '恢复'), exact: true });
@@ -316,7 +344,22 @@ try {
   check('explicit confirmation restores the archive', restore?.ok === true && restore.value?.ok === true);
   check('restored file has the archived content', fs.readFileSync(fixture, 'utf8') === 'synthetic browser backup fixture\n');
   const written = overview.getByText(label('Files restored; reopen not yet tested', '文件已写回，尚未重启验证'), { exact: true });
+  // This fixture is isolated. Record the active backup folder and the receipt
+  // separately so a host reconfiguration cannot be mistaken for a write error.
+  async function captureRestoreReceipt(phase) {
+    const value = (await rpc('status')).body.result?.value;
+    const card = overview.locator('[data-dsb-restore-receipt]');
+    report.restoreReceipts ??= {};
+    report.restoreReceipts[phase] = {
+      destination: value?.destination ?? null,
+      receipt: value?.receipts?.restore ?? null,
+      card: (await card.allTextContents())[0] ?? null,
+      profilePatchContainsDestination: fs.existsSync(patch) && fs.readFileSync(patch, 'utf8').includes(destination),
+    };
+  }
+  await captureRestoreReceipt('afterRestore');
   await written.waitFor();
+  check('the restore receipt is visible before a page reload', await written.isVisible());
   // The archive intentionally excludes node_modules. Keep the test installation
   // staged by this same run; test recovery of the data, not a dependency reinstall.
   const profile = path.join(home, 'profiles', 'web');
@@ -329,8 +372,26 @@ try {
   }
   await page.reload();
   await openPanel();
+  await captureRestoreReceipt('afterReload');
   await written.waitFor();
   check('a fresh page retains the restore record without claiming a session reopen', await written.isVisible());
+  // Model a single early host snapshot during a new mount. Reading back
+  // through the actual RPC on subsequent calls must correct the mounted UI.
+  const statusPath = '**/api/backupPanel/status';
+  let simulatedEarlyStatus = false;
+  await page.route(statusPath, async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    assert.equal(body.result?.value?.receipts?.restore?.name, archive);
+    body.result.value.receipts.restore = null;
+    simulatedEarlyStatus = true;
+    await route.fulfill({ response, json: body });
+  }, { times: 1 });
+  await page.reload();
+  await openPanel();
+  await written.waitFor();
+  check('mounted overview re-reads a temporarily missing restore receipt',
+    simulatedEarlyStatus && await written.isVisible());
   await overview.screenshot({ path: path.join(dir, 'overview-restored.png') });
   if (captureAll) await overview.screenshot({ path: path.join(dir, 'ui-06-restored.png') });
 
@@ -344,20 +405,32 @@ try {
     const status = await rpc('status');
     check('restore history also survives a DSH restart', status.body.result?.value?.receipts?.restore?.name === archive
       && status.body.result?.value?.receipts?.restore?.state === 'written');
+    const method = /^0\.4\./.test(host.version) ? 'session/events' : 'session/page';
     for (const session of fixtures) {
-      const result = await page.evaluate(async ({ id, marker }) => {
-        const response = await fetch('/api/session/page', {
+      const result = await page.evaluate(async ({ id, marker, method }) => {
+        const response = await fetch('/api/' + method, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ type: 'client-request', rpcId: crypto.randomUUID(),
-            method: 'session/page', payload: { args: { request: { address: { kind: 'session', sessionId: id } } } } }),
+            method, payload: { args: { request: { address: { kind: 'session', sessionId: id } } } } }),
         });
         return response.ok && (await response.text()).includes(marker);
-      }, { id: session.id, marker: session.marker });
+      }, { id: session.id, marker: session.marker, method });
       check('DSH read restored session after restart: ' + session.id, result);
     }
   }
 
 
+
+  if (/^0\.4\./.test(host.version)) {
+    const restart = async () => {
+      const key = await startHost();
+      await context.clearCookies();
+      await page.goto(base + '/?token=' + key);
+      await openPanel();
+      await panel.waitFor({ state: 'visible' });
+    };
+    await testWorkspaceImport({ dir, home, page, panel, rpc, restart, stopHost, label, check });
+  }
 
   await page.reload();
   await openPanel();
@@ -442,6 +515,34 @@ try {
     && fs.readFileSync(fixture, 'utf8') === 'synthetic browser backup fixture\n');
   check('encrypted preview and restore leave no plaintext temporary archives',
     !fs.readdirSync(destination).some(name => name.startsWith('.decrypt-')));
+
+  // The live service is still available from memory after restoration, but
+  // its profile no longer has node_modules. Saving must not unload the plugin.
+  if (/^0\.4\./.test(host.version)) {
+    check('restore without reinstall leaves plugin dependencies absent', !fs.existsSync(path.join(deps, pkg.name)));
+    await settingsTab.click();
+    const count = settingsCard.locator('input[type="number"]').first();
+    await count.fill('8');
+    const [blocked] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/dsh-backup/settings') && r.request().method() === 'POST'),
+      saveSettings.click(),
+    ]);
+    check('post-restore save does not trigger an unload', blocked.status() === 503
+      && (await blocked.json()).error === 'plugin-files-missing');
+    await settingsCard.getByText(/pnpm install/).waitFor();
+    const reset = await page.evaluate(async () => {
+      const response = await fetch('/dsh-backup/settings', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reset: true }),
+      });
+      return response.status === 503 && (await response.json()).error === 'plugin-files-missing';
+    });
+    const github = (await rpc('setGithubRepo', { repo: '' })).body.result?.value;
+    check('reset and sync settings are guarded until reinstall', reset
+      && github?.ok === false && github.summary.includes('pnpm install'));
+    const status = await rpc('status');
+    check('the panel and recovery service remain available', await panel.isVisible()
+      && status.body.result?.ok && status.body.result.value?.destination === destination);
+  }
 
   report.ok = true;
 } catch (error) {
