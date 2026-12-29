@@ -14,6 +14,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createSessionFixtures } from './fixtures/web-session-fixtures.mjs';
 import { hostInstallation } from './host-installation.mjs';
+import { testWorkspaceImport } from './fixtures/web-workspace-import.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.join(repo, 'package.json')));
@@ -399,6 +400,17 @@ try {
   }
 
 
+
+  if (/^0\.4\./.test(host.version)) {
+    const restart = async () => {
+      const key = await startHost();
+      await context.clearCookies();
+      await page.goto(base + '/?token=' + key);
+      await openPanel();
+      await panel.waitFor({ state: 'visible' });
+    };
+    await testWorkspaceImport({ dir, home, page, panel, rpc, restart, stopHost, label, check });
+  }
 
   await page.reload();
   await openPanel();

@@ -16,7 +16,7 @@ if (result.error) throw result.error;
 assert.equal(result.status, 0, result.stderr || result.stdout);
 const [pack] = JSON.parse(result.stdout);
 const files = pack.files.map(({ path }) => path);
-for (const required of ['lib/index.js', 'lib/client.js', 'rescue/rescue.mjs', 'cordis.patch.yml',
+for (const required of ['lib/index.js', 'lib/client.js', 'lib/vault.js', 'lib/redact.js', 'rescue/rescue.mjs', 'cordis.patch.yml',
   'package.json', 'README.md', 'README.en.md', 'LICENSE']) {
   assert.ok(files.includes(required), 'Missing package entry: ' + required);
 }

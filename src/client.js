@@ -180,6 +180,7 @@ const exportConfigSchema = z.object({
 });
 
 const importPreviewSchema = z.object({
+  previewIdentity: z.string().optional(),
   ok: z.boolean(),
   summary: z.string(),
   encrypted: z.boolean().optional(),

@@ -445,12 +445,12 @@ async function collectSessionLogs(dir, relPrefix, depth, out, coverage = {}) {
     return;
   }
   for (const d of dirents) {
-    if (out.length >= SCAN_MAX_FILES) { coverage.incomplete = true; return; }
     const rel = relPrefix ? `${relPrefix}/${d.name}` : d.name;
     if (d.isDirectory()) {
       if (SCAN_SKIP_DIRS.has(d.name)) continue;
       await collectSessionLogs(`${dir}/${d.name}`, rel, depth + 1, out, coverage);
     } else if (isSessionLogName(d.name)) {
+      if (out.length >= SCAN_MAX_FILES) { coverage.incomplete = true; return; }
       out.push({ abs: `${dir}/${d.name}`, rel });
     }
   }
@@ -570,6 +570,35 @@ async function doctorRepair(root, dshHome, selector) {
 
 // ---------- 恢复（与插件 restoreArchive 同语义：快照/挪旁/回滚/vault） ----------
 
+// Standalone counterpart of the plugin's vault copy. No directory links,
+// absolute paths, reserved history or replacement of an extracted file.
+function checkCredentialPath(rel) {
+  if (typeof rel !== 'string' || !rel || /[\\:\x00-\x1f\x7f]/.test(rel)
+      || /^preserved(?:\/|$)/i.test(rel)
+      || rel.split('/').some(part => !part || /[. ]$/.test(part)
+        || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) {
+    throw new Error('脱敏清单含无效的凭据路径');
+  }
+}
+
+async function copyCredential(from, to, rel) {
+  checkCredentialPath(rel);
+  let src = from;
+  for (const part of ['', ...rel.split('/')]) {
+    src = path.join(src, part);
+    const entry = await fs.lstat(src).catch(e => e.code === 'ENOENT' ? null : Promise.reject(e));
+    if (!entry) return false;
+    if (entry.isSymbolicLink()) throw new Error('凭据路径含符号链接');
+    if (src === path.join(from, rel) && !entry.isFile()) throw new Error('凭据源不是普通文件');
+  }
+  const dst = path.join(to, rel);
+  await fs.mkdir(path.dirname(dst), { recursive: true, mode: 0o700 });
+  const fd = await fs.open(dst, 'wx', 0o600);
+  try { await fd.writeFile(createReadStream(src)); }
+  finally { await fd.close(); }
+  return true;
+}
+
 async function restoreArchive(root, selector, apply, expectedIdentity) {
   const dshHome = resolveDshHome();
   const picked = await pickArchive(root, selector);
@@ -599,7 +628,8 @@ async function restoreArchive(root, selector, apply, expectedIdentity) {
   const entries = safeEntries(run(['tar', '-tvzf', picked.name], root), base);
   // 分类型归档是子集，整包恢复会挪旁 ~/.dsh 后只解压子集 → 丢失未包含的类型
   // 数据。灾时请用全量归档（dsh-）整包恢复；分类型恢复走 dsh 的 --types。
-  if (meta && Array.isArray(meta.types) && meta.types.length) {
+  if (picked.name.startsWith('dsh-t-') || meta?.types != null) {
+    if (!Array.isArray(meta?.types) || !meta.types.length) throw new Error('分类型清单无效，不能整包恢复');
     throw new Error(`${picked.name} 是分类型归档（${meta.types.join(', ')}），整包恢复会丢失其他类型数据。请选一份全量归档（dsh- 开头）整包恢复，或用 dsh 的「/backup restore ${picked.name} --types ${meta.types.join(',')}」分类型恢复。`);
   }
   const home = userHome();
@@ -609,7 +639,33 @@ async function restoreArchive(root, selector, apply, expectedIdentity) {
   if (meta && typeof meta.home === 'string' && home && meta.home !== home) {
     preflight.push(`⚠️ 备份来自另一台机器/用户目录（${meta.host ?? '未知'}，${meta.home}），settings 内的绝对路径可能需要调整`);
   }
+  const localOnly = new Set();
   if (Array.isArray(redactedFiles)) {
+    const covered = new Set(entries);
+    for (const rel of redactedFiles) {
+      checkCredentialPath(rel);
+      if (covered.has(`${base}/${rel}`)) throw new Error('脱敏清单含重复路径或与归档条目冲突');
+      const mirror = await fs.lstat(path.join(root, VAULT_DIR, rel)).catch(e => e.code === 'ENOENT' ? null : Promise.reject(e));
+      if (mirror) covered.add(`${base}/${rel}`);
+    }
+    // The offline tool cannot read the live plugin's additional glob settings.
+    // Keep default credential names at any depth, plus paths in this manifest.
+    const listed = new Set(redactedFiles);
+    const backup = path.relative(dshHome, root).split(path.sep).join('/');
+    async function findLocal(dir, prefix) {
+      for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+        const rel = prefix + entry.name;
+        if (rel === backup || entry.name.includes('node_modules') || entry.name === '.system') continue;
+        if (entry.isDirectory()) await findLocal(path.join(dir, entry.name), rel + '/');
+        if (!entry.isFile() || covered.has(`${base}/${rel}`)) continue;
+        if (listed.has(rel) || SENSITIVE_DEFAULTS.some(name => rel === name || rel.endsWith('/' + name))) {
+          checkCredentialPath(rel);
+          localOnly.add(rel);
+        }
+      }
+    }
+    if (target?.isDirectory()) await findLocal(dshHome, '');
+    if (localOnly.size) preflight.push(`🔐 将保留本机已有且归档和 vault 未提供的 ${localOnly.size} 个凭据文件。`);
     preflight.push(`🔐 该归档已脱敏：${redactedFiles.length} 个凭据文件恢复时从本机 vault 还原（跨机需重填）`);
   }
   const profileDirs = [...new Set(entries
@@ -661,36 +717,35 @@ async function restoreArchive(root, selector, apply, expectedIdentity) {
     await fs.rename(dshHome, `${parent}/${asideName}`);
     aside = `${parent}/${asideName}`;
   }
-  try {
-    run(['tar', '-xzf', picked.name, '-C', parentTar(parent)], root);
-  } catch (err) {
-    const reason = err && err.message ? err.message : String(err);
-    let rolledBack = false;
-    try {
-      await fs.rm(dshHome, { recursive: true, force: true });
-      if (targetExists) await fs.rename(`${parent}/${asideName}`, dshHome);
-      rolledBack = true;
-    } catch { /* 人工指引分支 */ }
-    if (rolledBack) throw new Error(`解压归档失败（${reason}）。已自动还原到恢复前状态，数据未丢失`);
-    throw new Error(aside
-      ? `解压归档失败（${reason}），且自动还原未成功。原数据在 ${aside}，改名回 "${dshHome}" 即可`
-      : `解压归档失败（${reason}），且清理未成功。半截产物在 ${dshHome}，删除后重试`);
-  }
-
-  // vault 还原
   const vaultRestored = [];
   const vaultMissing = [];
-  if (Array.isArray(redactedFiles) && redactedFiles.length) {
-    for (const rel of redactedFiles) {
-      const src = `${root}/${VAULT_DIR}/${rel}`;
-      const have = await fs.stat(src).then(() => true, (e) => (e.code === 'ENOENT' ? false : Promise.reject(e)));
-      if (!have) { vaultMissing.push(rel); continue; }
-      const dst = `${dshHome}/${rel}`;
-      await fs.mkdir(path.dirname(dst), { recursive: true });
-      await fs.copyFile(src, dst);
-      vaultRestored.push(rel);
+  let phase = '解压归档';
+  try {
+    run(['tar', '-xzf', picked.name, '-C', parentTar(parent)], root);
+    phase = '还原凭据';
+    if (Array.isArray(redactedFiles)) {
+      for (const rel of redactedFiles) {
+        if (localOnly.has(rel)) continue;
+        const copied = await copyCredential(path.join(root, VAULT_DIR), dshHome, rel);
+        (copied ? vaultRestored : vaultMissing).push(rel);
+      }
+      for (const rel of localOnly) {
+        if (!await copyCredential(aside, dshHome, rel)) throw new Error('本机凭据已变化');
+      }
     }
+  } catch (err) {
+    const reason = `${phase}失败（${err.message || err}）`;
+    try {
+      await fs.rm(dshHome, { recursive: true, force: true });
+      if (targetExists) await fs.rename(aside, dshHome);
+    } catch {
+      throw new Error(aside
+        ? `${reason}，且自动还原未成功。原数据在 ${aside}，改名回 "${dshHome}" 即可`
+        : `${reason}，且清理未成功。半截产物在 ${dshHome}，删除后重试`);
+    }
+    throw new Error(`${reason}。已自动还原到恢复前状态，数据未丢失`);
   }
+
   const lines = ['✅ 恢复完成', `  已替换: .dsh 全部内容 ← ${picked.name}（${entries.length} 项）`];
   if (aside) lines.push(`  旧数据没丢: 在 ${aside}（确认正常后可自行删除）`);
   if (snapshotName) lines.push(`  保险快照: ${snapshotName}（只保留最近一次）`);

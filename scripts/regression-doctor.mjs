@@ -237,6 +237,24 @@ try {
         await fs.writeFile(`${dir}/session.v4.jsonl`, header);
       }));
     }
+    const rescueCoverage = () => {
+      // Make README trail the candidates regardless of filesystem enumeration.
+      const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+        import fs from 'node:fs/promises';
+        const list = fs.readdir;
+        fs.readdir = async (...args) => {
+          const entries = await list(...args);
+          return args[1]?.withFileTypes ? entries.sort((a,b) => Number(a.name==='README')-Number(b.name==='README')) : entries;
+        };
+        await import(${JSON.stringify(new URL('../rescue/rescue.mjs', import.meta.url).href)});
+      `, 'rescue.mjs', 'doctor', '--root', capHome.root], {
+        env: { ...process.env, DSH_HOME: capFixture }, encoding: 'utf8', timeout: 60000,
+      });
+      assert.equal(child.status, 0, child.stderr);
+      assert.match(child.stdout, /4000 健康/);
+      return child.stdout.includes('未覆盖');
+    };
+    check('standalone Doctor reports a real overflow', () => assert.equal(rescueCoverage(), true));
     const capped = await capPanel.doctorScan();
     check('#155 file limit distinguishes coverage from skipped log validation', () => {
       assert.equal(capped.incomplete, true);
@@ -248,6 +266,7 @@ try {
     await fs.rm(`${capFixture}/4000`, { recursive: true });
     await fs.writeFile(`${capFixture}/README`, 'not a session log');
     await fs.mkdir(`${capFixture}/vault`);
+    check('standalone Doctor ignores unrelated trailing files at the limit', () => assert.equal(rescueCoverage(), false));
     const readdir = fs.readdir;
     let order = 'first';
     // Force the two orders only for this synthetic directory; OS enumeration is unspecified.

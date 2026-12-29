@@ -1,6 +1,6 @@
 # Release history
 
-- **0.15.2**: DSH 0.4.0-rc.1 compatibility and ZIP workspace restore ([release notes, Chinese](releases/0.15.2.md)).
+- **0.15.2**: Backup rotation and restore safeguards, credential redaction, ZIP import controls and DSH 0.4.0-rc.1 support ([release notes, Chinese](releases/0.15.2.md)).
 
 - **0.15.1**: [Fix the exact scan limit and explain paused retention](releases/0.15.1.md).
 

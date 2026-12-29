@@ -337,7 +337,7 @@ async function main() {
         // typert 直接调用把返回值包在 result.value 里
         return json.result?.value ?? json.result;
       } catch (err) {
-        return { ok: false, raw: err.message };
+        return { ok: false, raw: err.message, causeCode: err.cause?.code };
       }
     };
 
@@ -848,15 +848,23 @@ async function main() {
       const bigRoot = path.join(home, 'aux-big');
       for (let d = 0; d < 50; d += 1) fs.mkdirSync(path.join(bigRoot, `d${String(d).padStart(2, '0')}`), { recursive: true });
       for (let i = 0; i < 20000; i += 1) {
+        // Let the HTTP client process idle socket closes while creating fixtures.
+        if (i % 200 === 0) await new Promise(resolve => setImmediate(resolve));
         fs.writeFileSync(path.join(bigRoot, `d${String(i % 50).padStart(2, '0')}`, `blob-${String(i).padStart(5, '0')}-${'a'.repeat(40)}.bin`), '');
       }
       const bkBig = await rpc('backup');
-      check('大清单夹具备份成功（#119）', bkBig?.ok === true, JSON.stringify(bkBig).slice(0, 140));
-      const bigPath = String(bkBig?.path ?? '');
-      const listBig = spawnSync('tar', ['-tvzf', bigPath], { encoding: 'utf8', maxBuffer: 128 << 20 });
-      check('该归档清单超过 1 MiB（否则本段失去意义）', (listBig.stdout || '').length > (1 << 20), `listing=${(listBig.stdout || '').length}`);
-      const rsBig = await rpc('restore', { selector: path.basename(bigPath), dryRun: true });
-      check('大清单归档 dry-run 恢复通过（#119）', rsBig?.ok === true, JSON.stringify(rsBig).slice(0, 200));
+      const bigPath = bkBig?.path;
+      const created = bkBig?.ok === true && typeof bigPath === 'string' && !!bigPath && fs.existsSync(bigPath);
+      check('大清单夹具备份成功（#119）', created, JSON.stringify(bkBig).slice(0, 140));
+      // An empty selector resolves to "latest", potentially a different archive.
+      if (created) {
+        const listBig = spawnSync('tar', ['-tvzf', bigPath], { encoding: 'utf8', maxBuffer: 128 << 20 });
+        const bytes = Buffer.byteLength(listBig.stdout || '');
+        check('该归档清单超过 1 MiB（否则本段失去意义）', listBig.status === 0 && bytes > (1 << 20), `listing=${bytes}`);
+        const rsBig = await rpc('restore', { selector: path.basename(bigPath), dryRun: true });
+        check('大清单归档 dry-run 恢复通过（#119）', rsBig?.ok === true && rsBig.dryRun === true
+          && path.resolve(rsBig.archive || '') === path.resolve(bigPath), JSON.stringify(rsBig).slice(0, 200));
+      }
     }
 
     // ---------- P2/P4：加密备份 / 会话 Rewind / 外部 agent 导入（真宿主） ----------
