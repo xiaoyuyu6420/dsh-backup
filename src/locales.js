@@ -250,6 +250,7 @@ export const zh = {
   settingsDestInvalid: '备份目录路径不合法（含非法字符）',
   settingsKeepInvalid: '保留份数需为 1~999 的整数',
   settingsSaveError: '保存失败，请重试。',
+  settingsMissingPlugin: '备份插件文件暂时缺失，未修改设置。请先在恢复的 profile 目录运行 pnpm install，重启 DSH 后再保存。',
   keepAria: '保留份数',
   settingsSourceHint: '修改保存后立即生效，无需重启。',
   // Update card（插件自更新）
@@ -512,6 +513,7 @@ export const en = {
   settingsDestInvalid: 'Destination path contains invalid characters',
   settingsKeepInvalid: 'Keep count must be an integer from 1 to 999',
   settingsSaveError: 'Save failed, please retry.',
+  settingsMissingPlugin: 'Backup plugin files are missing. Settings were left unchanged. Run pnpm install in the restored profile directory and restart DSH before saving.',
   keepAria: 'Keep count',
   settingsSourceHint: 'Changes are saved and apply immediately — no restart.',
   // Update card (self-update)

@@ -90,8 +90,14 @@ export function BackupTab({ panel, t }) {
   // 更新感知（A）：checkUpdate 的结构化结果（null=尚未检查）
   const [update, setUpdate] = useState(null);
   const [settingsDirty, setSettingsDirty] = useState(false);
-  const [settingsStatus, setSettingsStatus] = useState(''); // '' | 'saving' | 'saved' | 'error'
+  const [settingsStatus, setSettingsStatus] = useState(''); // '' | 'saving' | 'saved' | 'reset' | 'error'
   const [settingsMsg, setSettingsMsg] = useState('');
+  // An earlier save must not clear a later success, pending save or error.
+  useEffect(() => {
+    if (settingsStatus !== 'saved' && settingsStatus !== 'reset') return;
+    const timer = setTimeout(() => setSettingsStatus(''), settingsStatus === 'reset' ? 2000 : 4000);
+    return () => clearTimeout(timer);
+  }, [settingsStatus]);
   // 当前 Tab：backup | restore | settings
   const [tab, setTab] = useState('backup');
   // P2：加密口令（仅内存态，绝不落盘）+ 导出/导入
@@ -658,6 +664,11 @@ export function BackupTab({ panel, t }) {
         }),
       });
       const data = await res.json();
+      if (data.error === 'plugin-files-missing') {
+        setSettingsStatus('error');
+        setSettingsMsg(t('settingsMissingPlugin'));
+        return;
+      }
       if (res.status === 409) {
         // 冲突：reload 会触发 useEffect 重新 fetch settings，更新 revision + inputs
         setSettingsStatus('error');
@@ -684,7 +695,6 @@ export function BackupTab({ panel, t }) {
         setBanner(null);
         reload();
       }
-      setTimeout(() => setSettingsStatus(''), 4000);
     } catch {
       setSettingsStatus('error');
       setSettingsMsg(t('settingsSaveError'));
@@ -702,6 +712,11 @@ export function BackupTab({ panel, t }) {
         body: JSON.stringify({ reset: true, revision: settingsRevision }),
       });
       const data = await res.json();
+      if (data.error === 'plugin-files-missing') {
+        setSettingsStatus('error');
+        setSettingsMsg(t('settingsMissingPlugin'));
+        return;
+      }
       if (res.status === 409) {
         setSettingsStatus('error');
         setSettingsMsg(t('settingsConflict'));
@@ -720,9 +735,8 @@ export function BackupTab({ panel, t }) {
         setBanner(null);
         reload();
       }
-      setSettingsStatus('saved');
+      setSettingsStatus('reset');
       setSettingsMsg('');
-      setTimeout(() => setSettingsStatus(''), 2000);
     } catch {
       setSettingsStatus('error');
       setSettingsMsg(t('settingsSaveError'));
@@ -1073,7 +1087,7 @@ export function BackupTab({ panel, t }) {
                       <button type="button" className="dsb-btn-secondary" disabled={!hasOverrides || settingsStatus === 'saving'} onClick={resetSettings}>
                         {t('reset')}
                       </button>
-                      {settingsStatus === 'saved' ? <span className="dsb-status-ok">{t('settingsSaved')}{settingsMsg ? ` ${settingsMsg}` : ''}</span> : null}
+                      {settingsStatus === 'saved' || settingsStatus === 'reset' ? <span className="dsb-status-ok">{t('settingsSaved')}{settingsMsg ? ` ${settingsMsg}` : ''}</span> : null}
                       {settingsStatus === 'error' ? <span className="dsb-status-error">{settingsMsg}</span> : null}
                     </div>
                     {settingsInvalid ? (

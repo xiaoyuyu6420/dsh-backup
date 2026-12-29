@@ -268,6 +268,14 @@ try {
     has: page.getByRole('heading', { name: label('Backup settings', '备份设置'), exact: true }),
   });
   const saveSettings = settingsCard.getByRole('button', { name: label('Save', '保存'), exact: true });
+  const savedNotice = settingsCard.getByText(zh ? /^已保存，立即生效/ : /^Saved/).first();
+  const checkNotice = /^0\.4\./.test(host.version);
+  if (checkNotice) {
+    // Two real saves, three browser seconds apart. Keep the DSH clock real.
+    const now = new Date();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(new Date(now.getTime() + 2000));
+  }
   const switchDestination = async (dir) => {
     await settingsTab.click();
     await destinationInput.fill(dir);
@@ -277,7 +285,7 @@ try {
     ]);
     assert.ok(saved.ok(), 'Destination settings save: HTTP ' + saved.status() + ' ' + (await saved.text()));
     check('destination settings save succeeds', true);
-    await settingsCard.getByText(zh ? /^已保存，立即生效/ : /^Saved/, { exact: false }).first().waitFor();
+    await savedNotice.waitFor();
     await backupTab.click();
     await overview.locator('.dsb-overview-destination dd').filter({ hasText: dir }).waitFor();
   };
@@ -285,9 +293,21 @@ try {
   check('new backup folder never shows verification or restore history from the old folder',
     await state('empty').isVisible() &&
     (await overview.locator('[data-dsb-restore-receipt]').innerText()) === label('Not run', '未执行'));
+  if (checkNotice) await page.clock.fastForward(3000);
   await switchDestination(destination);
   await state('verified').waitFor();
   check('switching back shows the original verification without refreshing the page', await state('verified').isVisible());
+  if (checkNotice) {
+    await settingsTab.click();
+    await page.clock.fastForward(1100);
+    await page.clock.runFor(32);
+    check('the first save deadline does not dismiss the second confirmation', await savedNotice.isVisible());
+    await page.clock.fastForward(3000);
+    await savedNotice.waitFor({ state: 'hidden' });
+    check('the second confirmation expires on its own deadline', true);
+    await page.clock.resume();
+    await backupTab.click();
+  }
 
   if (captureAll) {
     const restoreTab = panel.getByRole('tab', { name: label('Restore', '恢复'), exact: true });
@@ -495,6 +515,34 @@ try {
     && fs.readFileSync(fixture, 'utf8') === 'synthetic browser backup fixture\n');
   check('encrypted preview and restore leave no plaintext temporary archives',
     !fs.readdirSync(destination).some(name => name.startsWith('.decrypt-')));
+
+  // The live service is still available from memory after restoration, but
+  // its profile no longer has node_modules. Saving must not unload the plugin.
+  if (/^0\.4\./.test(host.version)) {
+    check('restore without reinstall leaves plugin dependencies absent', !fs.existsSync(path.join(deps, pkg.name)));
+    await settingsTab.click();
+    const count = settingsCard.locator('input[type="number"]').first();
+    await count.fill('8');
+    const [blocked] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/dsh-backup/settings') && r.request().method() === 'POST'),
+      saveSettings.click(),
+    ]);
+    check('post-restore save does not trigger an unload', blocked.status() === 503
+      && (await blocked.json()).error === 'plugin-files-missing');
+    await settingsCard.getByText(/pnpm install/).waitFor();
+    const reset = await page.evaluate(async () => {
+      const response = await fetch('/dsh-backup/settings', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reset: true }),
+      });
+      return response.status === 503 && (await response.json()).error === 'plugin-files-missing';
+    });
+    const github = (await rpc('setGithubRepo', { repo: '' })).body.result?.value;
+    check('reset and sync settings are guarded until reinstall', reset
+      && github?.ok === false && github.summary.includes('pnpm install'));
+    const status = await rpc('status');
+    check('the panel and recovery service remain available', await panel.isVisible()
+      && status.body.result?.ok && status.body.result.value?.destination === destination);
+  }
 
   report.ok = true;
 } catch (error) {
