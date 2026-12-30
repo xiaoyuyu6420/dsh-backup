@@ -194,6 +194,14 @@ try {
   await fs.writeFile(largeFile, good); state = await tick();
   check('subsequent healthy success clears both warning and failure', () => { assert.equal(state.lastAutoWarning, null); assert.equal(state.lastAutoError, null); });
   assert.ok((await fs.readdir(sessionDir)).filter((n) => n.includes('.corrupt-')).length === 1, 'only the deliberately broken log was repaired');
+  const runtimeRoot = `${t.dsh}/dsh-runtimes`;
+  await fs.mkdir(`${runtimeRoot}/primary/dependencies/python/Lib/site-packages/synthetic/d/e`, { recursive: true });
+  const runtimeScan = await panel.doctorScan();
+  check('DSH runtime dependencies are skipped by the session scan', () => {
+    assert.equal(runtimeScan.incomplete, false);
+    assert.deepEqual(runtimeScan.scanIssues, []);
+  });
+  await fs.rm(runtimeRoot, { recursive: true });
   const deepRoot = `${t.dsh}/deep-synthetic`;
   await fs.mkdir(`${deepRoot}/${Array(9).fill('d').join('/')}`, { recursive: true });
   const partialScan = await panel.doctorScan();

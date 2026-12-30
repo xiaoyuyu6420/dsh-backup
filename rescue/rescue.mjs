@@ -44,7 +44,7 @@ const ZSTD_MAGIC = 0xfd2fb528;
 // （#117）——救援台是宿主起不来时的唯一通道，更不能看不见会话。
 const SESSION_LOG_RE = /^session(?:\.v([1-9][0-9]*))?\.jsonl(?:\.zstd)?$/;
 const isSessionLogName = (name) => SESSION_LOG_RE.test(name);
-const SCAN_SKIP_DIRS = new Set(['node_modules', '.system', '.git', 'vault']);
+const SCAN_SKIP_DIRS = new Set(['node_modules', '.system', '.git', 'vault', 'dsh-runtimes']);
 const SCAN_MAX_FILES = 4000;
 const SCAN_MAX_DEPTH = 8;
 const HASH_MAX_BYTES = 256 * 1024 * 1024;
