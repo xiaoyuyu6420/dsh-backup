@@ -6,10 +6,8 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: windows-backup-${{ github.ref }}
-  cancel-in-progress: true
-
+# CI and Publish already serialize their own runs. A ref-only group here
+# would let either caller cancel the other's Windows verification on main.
 jobs:
   probe:
     runs-on: windows-latest

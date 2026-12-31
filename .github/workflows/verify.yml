@@ -1,6 +1,10 @@
 name: Verify package
 on:
   workflow_call:
+    inputs:
+      apple_silicon:
+        type: boolean
+        default: false
 permissions:
   contents: read
 
@@ -27,7 +31,7 @@ jobs:
       - run: npm run check
 
   macos-rollback:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.apple_silicon && 'macos-latest' || 'macos-26-intel' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -58,6 +62,8 @@ jobs:
   web:
     needs: package
     uses: ./.github/workflows/web-compat.yml
+    with:
+      apple_silicon: ${{ inputs.apple_silicon }}
 
   windows:
     uses: ./.github/workflows/windows-backup.yml

@@ -104,7 +104,7 @@ try {
   fs.writeFileSync(patch, `- id: webserver\n  config:\n    host: 127.0.0.1\n    port: ${port}\n- id: dsh-backup\n  config:\n    destination: ${JSON.stringify(destination)}\n`);
   fs.mkdirSync(path.join(home, 'skills'), { recursive: true });
   fs.writeFileSync(path.join(home, 'skills', 'web-smoke.txt'), 'synthetic browser backup fixture\n');
-  const fixtures = /^0\.[34]\.0-rc\./.test(host.version) ? createSessionFixtures(home) : [];
+  const fixtures = host.supportsRewindOrigin ? createSessionFixtures(home) : [];
   const token = await startHost();
   browser = await chromium.launch({
     ...(process.env.DSH_E2E_CHROMIUM ? { executablePath: process.env.DSH_E2E_CHROMIUM } : {}),

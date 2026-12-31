@@ -15,6 +15,9 @@ export function hostInstallation(root) {
   const baseRequire = createRequire(hostRequire.resolve('@deepseek-ai/dsh-base'));
   return {
     version: pkg.version,
+    // Exercise side and rewind recovery on every admitted 0.4 host, including
+    // non-RC builds. Keep the older 0.3 RC fixture selection unchanged.
+    supportsRewindOrigin: /^0\.3\.0-rc\./.test(pkg.version) || /^0\.4\./.test(pkg.version),
     cli: path.resolve(path.dirname(packageFile), pkg.bin.dsh),
     catalog: baseRequire.resolve('@deepseek-ai/dsh-session-format-catalog'),
     session: baseRequire.resolve('@deepseek-ai/dsh-session'),

@@ -6,6 +6,10 @@ on:
         description: 'Exact package.json version on main, without v prefix'
         required: true
         type: string
+      apple_silicon:
+        description: Run the macOS checks on Apple Silicon instead of Intel
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,13 +33,13 @@ jobs:
   verify:
     needs: intent
     uses: ./.github/workflows/verify.yml
+    with:
+      apple_silicon: ${{ inputs.apple_silicon }}
 
   stage:
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    outputs:
-      spec: ${{ steps.stage.outputs.spec }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -46,37 +50,53 @@ jobs:
         with:
           name: npm-release-package
           path: .release
-      - name: Publish the tested bytes without replacing latest
-        id: stage
+      - name: Check the artifact and existing registry version
+        id: preflight
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           state="$(node scripts/release-guard.mjs preflight "$VERSION")"
-          if [ "$state" = missing ]; then
-            npm publish .release/plugin.tgz --access public --tag "candidate-$VERSION"
-          fi
-          for attempt in 1 2 3 4 5; do
-            if node scripts/release-guard.mjs published "$VERSION"; then
-              echo "spec=@xiaoyuyu6420/dsh-backup@$VERSION" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            sleep 10
-          done
-          exit 1
+          test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          [[ "$state" = missing || "$state" = same ]]
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+      - name: Upload the verified candidate once without replacing latest
+        if: steps.preflight.outputs.state == 'missing'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: npm publish .release/plugin.tgz --access public --tag "candidate-$VERSION"
+
+  # Retrying a propagation timeout must not rerun the successful upload job.
+  ready:
+    needs: stage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-release-package
+          path: .release
+      - name: Wait for the public version, package index and matching tarball
+        env:
+          VERSION: ${{ inputs.version }}
+        run: node scripts/release-guard.mjs published "$VERSION"
 
   public-install:
-    needs: stage
+    needs: ready
     uses: ./.github/workflows/web-compat.yml
     with:
-      npm-spec: ${{ needs.stage.outputs.spec }}
+      npm-spec: '@xiaoyuyu6420/dsh-backup@${{ inputs.version }}'
+      apple_silicon: ${{ inputs.apple_silicon }}
 
   release:
     needs: public-install
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
@@ -95,32 +115,34 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
-          tag="v$VERSION"
           set -euo pipefail
-          test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          tag="v$VERSION"
+          check_release_target() {
+            local refs commit
+            test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+            refs="$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}")"
+            if [ -n "$refs" ]; then
+              commit="$(printf '%s\n' "$refs" | awk 'END {print $1}')"
+              test "$commit" = "$GITHUB_SHA"
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name |
+              node scripts/release-guard.mjs github-latest "$VERSION"
+            # Do not treat API or permission failure as a missing release.
+            existing="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+              jq -r --arg tag "$tag" '.[] | select(.tag_name == $tag) | if .draft then "draft" elif .prerelease then "prerelease" else "stable" end')"
+            case "$existing" in
+              "") ;;
+              stable) test -n "$refs" ;;
+              *) echo "Refusing to publish over an existing draft or pre-release: $tag" >&2; exit 1 ;;
+            esac
+          }
           state="$(node scripts/release-guard.mjs preflight "$VERSION")"
           test "$state" = same
-          refs="$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}")"
-          if [ -n "$refs" ]; then
-            commit="$(printf '%s\n' "$refs" | awk 'END {print $1}')"
-            test "$commit" = "$GITHUB_SHA"
-          fi
-          gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name |
-            node scripts/release-guard.mjs github-latest "$VERSION"
-          # Do not treat API or permission failure as a missing release.
-          existing="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-            jq -r --arg tag "$tag" '.[] | select(.tag_name == $tag) | if .draft then "draft" elif .prerelease then "prerelease" else "stable" end')"
-          case "$existing" in
-            "") ;;
-            stable) test -n "$refs" ;;
-            *) echo "Refusing to publish over an existing draft or pre-release: $tag" >&2; exit 1 ;;
-          esac
+          check_release_target
           npm dist-tag add "@xiaoyuyu6420/dsh-backup@$VERSION" latest
-          for attempt in 1 2 3 4 5; do
-            if node scripts/release-guard.mjs latest "$VERSION"; then break; fi
-            if [ "$attempt" -eq 5 ]; then exit 1; fi
-            sleep 8
-          done
+          node scripts/release-guard.mjs latest "$VERSION"
+          # Other releases or pushes may have landed while the index propagated.
+          check_release_target
           if [ "$existing" = stable ]; then
             gh release edit "$tag" --latest
           else

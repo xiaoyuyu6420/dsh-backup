@@ -4,14 +4,21 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      apple_silicon:
+        description: Run the macOS checks on Apple Silicon instead of Intel
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 jobs:
   verify:
     uses: ./.github/workflows/verify.yml
+    with:
+      apple_silicon: ${{ inputs.apple_silicon || false }}
   # Keep the protected branch's two existing check names during migration.
   # Both gates fail closed unless the entire reusable verification succeeded.
   test:
