@@ -5,6 +5,9 @@ on:
       npm-spec:
         type: string
         default: ''
+      apple_silicon:
+        type: boolean
+        default: false
 permissions:
   contents: read
 
@@ -12,22 +15,15 @@ jobs:
   browser:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
+    env:
+      DSH_VERSION: ${{ matrix.dsh }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest, dsh: 0.2.2-rc.5, surface: legacy }
-          - { os: ubuntu-latest, dsh: 0.2.3-alpha.3, surface: plugins }
-          - { os: ubuntu-latest, dsh: 0.3.0-rc.1, surface: plugins }
-          - { os: ubuntu-latest, dsh: 0.3.0-rc.3, surface: plugins }
-          - { os: ubuntu-latest, dsh: 0.3.0-rc.4, surface: plugins }
-          - { os: macos-latest, dsh: 0.2.2-rc.5, surface: legacy }
-          - { os: macos-latest, dsh: 0.2.3-alpha.3, surface: plugins }
-          - { os: macos-latest, dsh: 0.3.0-rc.1, surface: plugins }
-          - { os: macos-latest, dsh: 0.3.0-rc.3, surface: plugins }
-          - { os: macos-latest, dsh: 0.3.0-rc.4, surface: plugins }
-          - { os: ubuntu-latest, dsh: 0.4.0-rc.1, surface: plugins }
-          - { os: macos-latest, dsh: 0.4.0-rc.1, surface: plugins }
+        # Hosted arm64 jobs were cancelled in the queue before the first step.
+        # Keep every host on both OSes, with the same matrix for npm installs.
+        os: [ubuntu-latest, "${{ inputs.apple_silicon && 'macos-latest' || 'macos-26-intel' }}"]
+        dsh: [0.2.2-rc.5, 0.2.3-alpha.3, 0.3.0-rc.1, 0.3.0-rc.3, 0.3.0-rc.4, 0.4.0-rc.1, 0.4.0-rc.2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,8 +36,6 @@ jobs:
           path: .release
       - run: npm i -g pnpm@11.24.0
       - name: Install pinned DSH and Chromium
-        env:
-          DSH_VERSION: ${{ matrix.dsh }}
         run: |
           npm install --prefix "$RUNNER_TEMP/dsh-web-tools" --no-package-lock --no-audit --no-fund \
             "@deepseek-ai/dsh@$DSH_VERSION" playwright@1.65.1
@@ -51,7 +45,7 @@ jobs:
           DSH_E2E_HOST_ROOT: ${{ runner.temp }}/dsh-web-tools/node_modules/@deepseek-ai/dsh
           DSH_E2E_PLAYWRIGHT: ${{ runner.temp }}/dsh-web-tools/node_modules/playwright/index.mjs
           DSH_E2E_PLUGIN_SPEC: ${{ inputs.npm-spec || format('{0}/.release/plugin.tgz', github.workspace) }}
-          E2E_WEB_SURFACE: ${{ matrix.surface }}
+          E2E_WEB_SURFACE: ${{ matrix.dsh == '0.2.2-rc.5' && 'legacy' || 'plugins' }}
           E2E_WEB_LOCALE: zh-CN
           E2E_WEB_KEEP: '1'
           TMPDIR: ${{ runner.temp }}
@@ -61,7 +55,9 @@ jobs:
           if [[ "$DSH_E2E_PLUGIN_SPEC" == @xiaoyuyu6420/dsh-backup@* ]]; then
             export npm_config_minimum_release_age=0 npm_config_minimumReleaseAge=0
           fi
-          if [[ "$RUNNER_OS" == Linux && ( "${{ matrix.dsh }}" == 0.3.* || "${{ matrix.dsh }}" == 0.4.* ) ]]; then npm run test:host; fi
+          if [[ "$RUNNER_OS" == Linux && ( "$DSH_VERSION" == 0.3.* || "$DSH_VERSION" == 0.4.* ) ]]; then
+            npm run test:host
+          fi
           npm run test:web
       - name: Upgrade the previously published package in place
         if: inputs.npm-spec == '' && matrix.os == 'ubuntu-latest' && matrix.dsh == '0.2.2-rc.5'

@@ -353,7 +353,7 @@ async function main() {
 
     // Exercise selective ZIP restore with registered native 0.4 workspaces and
     // a paired session. Keep these synthetic project dirs outside DSH_HOME.
-    if (host.version === '0.4.0-rc.1') {
+    if (/^0\.4\./.test(host.version)) {
       // Keep this fixture’s archives out of the retention test’s daily tiers.
       await setTestDestination(path.join(userDir, 'workspace-backups'));
       const native = async (method, request) => {
@@ -506,7 +506,7 @@ async function main() {
         createdAt: 1724544000000, delegationDepth: 0, isSeeded: false, parentSession: 'source', origin }) + '\n');
       fs.writeFileSync(file, bytes);
       origins.set(file, bytes);
-      if (/^0\.[34]\.0-rc\./.test(host.version) || (origin === 'side' && host.version === '0.2.3-alpha.4')) {
+      if (host.supportsRewindOrigin || (origin === 'side' && host.version === '0.2.3-alpha.4')) {
         const { header } = await decodeWithHost(file);
         check('宿主严格解码 ' + origin, header.origin === origin && header.parentSession === 'source');
       }
